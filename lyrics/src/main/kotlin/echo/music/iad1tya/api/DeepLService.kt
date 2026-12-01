@@ -25,7 +25,7 @@ object DeepLService {
     apiKey: String,
     formality: String = "default",
     maxRetries: Int = 3,
-    onLog: ((String) -> Unit)? = null
+    onLog: ((String) -> Unit)? = null,
   ): Result<List<String>> =
     withContext(Dispatchers.IO) {
       onLog?.invoke("Starting DeepL translation...")
@@ -137,5 +137,18 @@ object DeepLService {
         kotlinx.coroutines.delay(1000L * currentAttempt)
       }
       return@withContext Result.failure(Exception("Max retries exceeded"))
+    }
+
+  suspend fun testConnection(apiKey: String): Result<String> =
+    withContext(Dispatchers.IO) {
+      if (apiKey.isBlank()) {
+        return@withContext Result.failure(Exception("DeepL API key is required"))
+      }
+      val res = translate(text = "Hello", targetLanguage = "EN", apiKey = apiKey)
+      if (res.isSuccess) {
+        Result.success("DeepL connection successful!")
+      } else {
+        Result.failure(res.exceptionOrNull() ?: Exception("DeepL translation failed"))
+      }
     }
 }

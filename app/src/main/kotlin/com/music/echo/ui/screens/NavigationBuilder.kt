@@ -10,6 +10,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.navigation.NavGraphBuilder
@@ -18,6 +19,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.dialog
 import androidx.navigation.navArgument
+import com.music.innertube.pages.PodcastPage
 import echo.music.iad1tya.constants.DarkModeKey
 import echo.music.iad1tya.constants.PureBlackKey
 import echo.music.iad1tya.echomusic.changelog.ChangelogScreen
@@ -33,11 +35,13 @@ import echo.music.iad1tya.ui.screens.equalizer.axion.AxionEqScreen
 import echo.music.iad1tya.ui.screens.generate.GenerateScreen
 import echo.music.iad1tya.ui.screens.library.LibraryScreen
 import echo.music.iad1tya.ui.screens.library.LocalSongScreen
+import echo.music.iad1tya.ui.screens.musicflow.MusicFlowScreen
 import echo.music.iad1tya.ui.screens.playlist.AutoPlaylistScreen
 import echo.music.iad1tya.ui.screens.playlist.BottomPlaylistScreen
 import echo.music.iad1tya.ui.screens.playlist.CachePlaylistScreen
 import echo.music.iad1tya.ui.screens.playlist.LocalPlaylistScreen
 import echo.music.iad1tya.ui.screens.playlist.OnlinePlaylistScreen
+import echo.music.iad1tya.ui.screens.playlist.SpotifyPlaylistDetailScreen
 import echo.music.iad1tya.ui.screens.playlist.TopPlaylistScreen
 import echo.music.iad1tya.ui.screens.recognition.RecognitionHistoryScreen
 import echo.music.iad1tya.ui.screens.recognition.RecognitionScreen
@@ -52,7 +56,10 @@ import echo.music.iad1tya.ui.screens.settings.BackupAndRestore
 import echo.music.iad1tya.ui.screens.settings.BlockedArtistsScreen
 import echo.music.iad1tya.ui.screens.settings.ContentSettings
 import echo.music.iad1tya.ui.screens.settings.DarkMode
+import echo.music.iad1tya.ui.screens.settings.DislikedSongsScreen
+import echo.music.iad1tya.ui.screens.settings.EchoConnectSettingsScreen
 import echo.music.iad1tya.ui.screens.settings.GlassEffectSettings
+import echo.music.iad1tya.ui.screens.settings.MusicFlowSettings
 import echo.music.iad1tya.ui.screens.settings.PlayerSettings
 import echo.music.iad1tya.ui.screens.settings.PrivacySettings
 import echo.music.iad1tya.ui.screens.settings.SettingsScreen
@@ -69,10 +76,14 @@ fun NavGraphBuilder.navigationBuilder(
   navController: NavHostController,
   scrollBehavior: TopAppBarScrollBehavior,
   activity: Activity,
-  snackbarHostState: SnackbarHostState
+  snackbarHostState: SnackbarHostState,
 ) {
   composable(Screens.Home.route) {
     HomeScreen(navController = navController, snackbarHostState = snackbarHostState)
+  }
+
+  composable(Screens.Podcast.route) {
+    echo.music.iad1tya.ui.screens.podcast.PodcastsScreen(navController = navController)
   }
 
   composable(Screens.Search.route) {
@@ -93,9 +104,7 @@ fun NavGraphBuilder.navigationBuilder(
     ListenTogetherScreen(navController, showTopBar = false)
   }
 
-  composable(
-    route = "listen_together_from_topbar",
-  ) {
+  composable(route = "listen_together_from_topbar") {
     ListenTogetherScreen(navController, showTopBar = true)
   }
 
@@ -105,9 +114,23 @@ fun NavGraphBuilder.navigationBuilder(
 
   composable("ambient_mode") { AmbientModeScreen(navController) }
 
+  composable("music_flow") { MusicFlowScreen(navController) }
+
+  composable(
+    route = "podcast_video",
+    enterTransition = { fadeIn(tween(300)) },
+    exitTransition = { fadeOut(tween(300)) },
+    popEnterTransition = { fadeIn(tween(300)) },
+    popExitTransition = { fadeOut(tween(300)) },
+  ) {
+    echo.music.iad1tya.ui.screens.podcast.PodcastVideoScreen(navController)
+  }
+
   composable("local_songs") { LocalSongScreen(navController) }
 
   composable("stats") { StatsScreen(navController) }
+
+  composable("wrapped") { com.music.echo.ui.screens.wrapped.WrappedScreen(navController) }
 
   composable("mood_and_genres") { MoodAndGenresScreen(navController, scrollBehavior) }
 
@@ -119,17 +142,14 @@ fun NavGraphBuilder.navigationBuilder(
 
   composable(
     route = "browse/{browseId}",
-    arguments = listOf(navArgument("browseId") { type = NavType.StringType })
+    arguments = listOf(navArgument("browseId") { type = NavType.StringType }),
   ) {
     BrowseScreen(navController, scrollBehavior, it.arguments?.getString("browseId"))
   }
 
   composable(
     route = "search/{query}",
-    arguments =
-      listOf(
-        navArgument("query") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("query") { type = NavType.StringType }),
     enterTransition = { fadeIn(tween(250)) },
     exitTransition = {
       if (targetState.destination.route?.startsWith("search/") == true) {
@@ -152,37 +172,38 @@ fun NavGraphBuilder.navigationBuilder(
 
   composable(
     route = "album/{albumId}",
-    arguments =
-      listOf(
-        navArgument("albumId") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("albumId") { type = NavType.StringType }),
   ) {
     AlbumScreen(navController, scrollBehavior)
   }
 
   composable(
     route = "artist/{artistId}",
-    arguments =
-      listOf(
-        navArgument("artistId") { type = NavType.StringType },
-      ),
-  ) {
-    ArtistScreen(navController, scrollBehavior)
+    arguments = listOf(navArgument("artistId") { type = NavType.StringType }),
+  ) { backStackEntry ->
+    // A podcast episode's "artist" is its show (an MPSP browse id), which is a playlist.
+    val artistId = backStackEntry.arguments?.getString("artistId")
+    if (PodcastPage.isShowBrowseId(artistId)) {
+      LaunchedEffect(artistId) {
+        navController.navigate("online_playlist/${PodcastPage.showId(artistId!!)}") {
+          popUpTo(backStackEntry.destination.id) { inclusive = true }
+        }
+      }
+    } else {
+      ArtistScreen(navController, scrollBehavior)
+    }
   }
 
   composable(
     route = "artist/{artistId}/songs",
-    arguments =
-      listOf(
-        navArgument("artistId") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("artistId") { type = NavType.StringType }),
   ) {
     ArtistSongsScreen(navController, scrollBehavior)
   }
 
   composable(
     route = "artist/{artistId}/albums",
-    arguments = listOf(navArgument("artistId") { type = NavType.StringType })
+    arguments = listOf(navArgument("artistId") { type = NavType.StringType }),
   ) {
     ArtistAlbumsScreen(navController, scrollBehavior)
   }
@@ -207,60 +228,69 @@ fun NavGraphBuilder.navigationBuilder(
 
   composable(
     route = "online_playlist/{playlistId}",
-    arguments =
-      listOf(
-        navArgument("playlistId") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("playlistId") { type = NavType.StringType }),
   ) {
     OnlinePlaylistScreen(navController, scrollBehavior)
   }
 
   composable(
-    route = "local_playlist/{playlistId}",
+    route = "spotify_playlist/{playlistId}?title={title}&cover={cover}",
     arguments =
       listOf(
         navArgument("playlistId") { type = NavType.StringType },
+        navArgument("title") {
+          type = NavType.StringType
+          defaultValue = "Playlist"
+        },
+        navArgument("cover") {
+          type = NavType.StringType
+          defaultValue = ""
+        },
       ),
+  ) { backStackEntry ->
+    val playlistId = backStackEntry.arguments?.getString("playlistId") ?: return@composable
+    val title = backStackEntry.arguments?.getString("title") ?: "Playlist"
+    val cover = backStackEntry.arguments?.getString("cover") ?: ""
+    SpotifyPlaylistDetailScreen(
+      navController = navController,
+      scrollBehavior = scrollBehavior,
+      playlistId = playlistId,
+      playlistTitle = title,
+      playlistCover = cover,
+    )
+  }
+
+  composable(
+    route = "local_playlist/{playlistId}",
+    arguments = listOf(navArgument("playlistId") { type = NavType.StringType }),
   ) {
     LocalPlaylistScreen(navController, scrollBehavior)
   }
 
   composable(
     route = "auto_playlist/{playlist}",
-    arguments =
-      listOf(
-        navArgument("playlist") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("playlist") { type = NavType.StringType }),
   ) {
     AutoPlaylistScreen(navController, scrollBehavior)
   }
 
   composable(
     route = "cache_playlist/{playlist}",
-    arguments =
-      listOf(
-        navArgument("playlist") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("playlist") { type = NavType.StringType }),
   ) {
     CachePlaylistScreen(navController, scrollBehavior)
   }
 
   composable(
     route = "top_playlist/{top}",
-    arguments =
-      listOf(
-        navArgument("top") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("top") { type = NavType.StringType }),
   ) {
     TopPlaylistScreen(navController, scrollBehavior)
   }
 
   composable(
     route = "bottom_playlist/{bottom}",
-    arguments =
-      listOf(
-        navArgument("bottom") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("bottom") { type = NavType.StringType }),
   ) {
     BottomPlaylistScreen(navController, scrollBehavior)
   }
@@ -284,6 +314,7 @@ fun NavGraphBuilder.navigationBuilder(
 
   composable("settings") { SettingsScreen(navController, scrollBehavior) }
   composable("blocked_artists") { BlockedArtistsScreen(navController) }
+  composable("disliked_songs") { DislikedSongsScreen(navController) }
 
   composable(
     route = "settings/update?highlightKey={highlightKey}",
@@ -292,14 +323,20 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     UpdateSettings(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
+  }
+
+  composable(
+    route = "settings/echo_connect",
+  ) {
+    EchoConnectSettingsScreen(navController, scrollBehavior)
   }
 
   composable(
@@ -309,17 +346,37 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     AccountSettingsScreen(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
+    )
+  }
+
+  composable(
+    route = "settings/integrations?highlightKey={highlightKey}",
+    arguments =
+      listOf(
+        navArgument("highlightKey") {
+          type = NavType.StringType
+          nullable = true
+        },
+      ),
+  ) { backStackEntry ->
+    AccountSettingsScreen(
+      navController,
+      scrollBehavior,
+      highlightKey = backStackEntry.arguments?.getString("highlightKey") ?: "Integrations",
     )
   }
 
   composable("ambient_settings") {
+    echo.music.iad1tya.ui.screens.settings.AmbientSettingsScreen(navController)
+  }
+  composable("settings/ambient") {
     echo.music.iad1tya.ui.screens.settings.AmbientSettingsScreen(navController)
   }
 
@@ -330,29 +387,36 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     AppearanceSettings(
       navController,
       scrollBehavior,
       activity,
       snackbarHostState,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
   composable("settings/appearance/theme") { ThemeScreen(navController) }
+  composable("settings/music_flow") { MusicFlowSettings(navController, scrollBehavior) }
   composable(
     route = "settings/appearance/haptics?highlightKey={highlightKey}",
-    arguments = listOf(navArgument("highlightKey") { type = NavType.StringType; nullable = true })
+    arguments =
+      listOf(
+        navArgument("highlightKey") {
+          type = NavType.StringType
+          nullable = true
+        },
+      ),
   ) { backStackEntry ->
     echo.music.iad1tya.ui.screens.settings.HapticsSettings(
       navController = navController,
       scrollBehavior = scrollBehavior,
       activity = activity,
       snackbarHostState = snackbarHostState,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
@@ -370,10 +434,7 @@ fun NavGraphBuilder.navigationBuilder(
 
   composable(
     route = "detailed_listening_history/{startTimestamp}",
-    arguments =
-      listOf(
-        navArgument("startTimestamp") { type = NavType.StringType },
-      ),
+    arguments = listOf(navArgument("startTimestamp") { type = NavType.StringType }),
   ) {
     echo.music.iad1tya.ui.screens.DetailedListeningHistoryScreen(navController)
   }
@@ -389,13 +450,13 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     ContentSettings(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
@@ -408,13 +469,13 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     AiSettings(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
@@ -425,13 +486,13 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     PlayerSettings(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
@@ -447,15 +508,15 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     val autoOpenExportPicker = backStackEntry.arguments?.getBoolean("autoOpenExportPicker") ?: false
     StorageSettings(
       navController = navController,
       scrollBehavior = scrollBehavior,
       autoOpenExportPicker = autoOpenExportPicker,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
@@ -468,13 +529,13 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     PrivacySettings(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
@@ -485,20 +546,20 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     BackupAndRestore(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
   composable("settings/extensions") {
     com.music.echo.ui.screens.settings.ExtensionSettingsScreen(
-        navController = navController,
-        scrollBehavior = scrollBehavior
+      navController = navController,
+      scrollBehavior = scrollBehavior,
     )
   }
   composable("settings/discord") {
@@ -515,6 +576,25 @@ fun NavGraphBuilder.navigationBuilder(
 
   composable("settings/spotify_import") { SpotifyImportScreen(navController) }
 
+  composable("settings/spotify_login") { backStackEntry ->
+    val parentEntry =
+      remember(backStackEntry) {
+        runCatching { navController.getBackStackEntry("settings/spotify_import") }.getOrNull()
+      }
+    val viewModel: echo.music.iad1tya.spotifyimport.SpotifyImportViewModel =
+      if (parentEntry != null) {
+        androidx.hilt.navigation.compose.hiltViewModel(parentEntry)
+      } else {
+        androidx.hilt.navigation.compose.hiltViewModel()
+      }
+    SpotifyLoginScreen(
+      navController = navController,
+      onCookiesCaptured = { spDc, spKey ->
+        viewModel.connectWithCookies(spDc = spDc, spKey = spKey)
+      },
+    )
+  }
+
   composable(route = "settings/integrations/listen_together") {
     ListenTogetherSettings(navController, scrollBehavior)
   }
@@ -526,13 +606,13 @@ fun NavGraphBuilder.navigationBuilder(
         navArgument("highlightKey") {
           type = NavType.StringType
           nullable = true
-        }
-      )
+        },
+      ),
   ) { backStackEntry ->
     AboutScreen(
       navController,
       scrollBehavior,
-      highlightKey = backStackEntry.arguments?.getString("highlightKey")
+      highlightKey = backStackEntry.arguments?.getString("highlightKey"),
     )
   }
 
@@ -548,4 +628,56 @@ fun NavGraphBuilder.navigationBuilder(
   composable("settings/changelog") { ChangelogScreen(navController, scrollBehavior) }
   composable("settings/commits") { CommitScreen(navController, scrollBehavior) }
   composable("generate") { GenerateScreen(navController) }
+
+  composable("settings/navidrome_login") {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val entryPoint =
+      dagger.hilt.android.EntryPointAccessors.fromApplication(
+        context.applicationContext,
+        com.music.echo.cloud.CloudEntryPoint::class.java,
+      )
+    com.music.echo.ui.screens.settings.cloud.NavidromeLoginScreen(
+      navController,
+      entryPoint.navidromeRepository(),
+    )
+  }
+
+  composable("settings/navidrome_dashboard") {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val entryPoint =
+      dagger.hilt.android.EntryPointAccessors.fromApplication(
+        context.applicationContext,
+        com.music.echo.cloud.CloudEntryPoint::class.java,
+      )
+    com.music.echo.ui.screens.settings.cloud.NavidromeDashboardScreen(
+      navController,
+      entryPoint.navidromeRepository(),
+    )
+  }
+
+  composable("settings/jellyfin_login") {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val entryPoint =
+      dagger.hilt.android.EntryPointAccessors.fromApplication(
+        context.applicationContext,
+        com.music.echo.cloud.CloudEntryPoint::class.java,
+      )
+    com.music.echo.ui.screens.settings.cloud.JellyfinLoginScreen(
+      navController,
+      entryPoint.jellyfinRepository(),
+    )
+  }
+
+  composable("settings/jellyfin_dashboard") {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val entryPoint =
+      dagger.hilt.android.EntryPointAccessors.fromApplication(
+        context.applicationContext,
+        com.music.echo.cloud.CloudEntryPoint::class.java,
+      )
+    com.music.echo.ui.screens.settings.cloud.JellyfinDashboardScreen(
+      navController,
+      entryPoint.jellyfinRepository(),
+    )
+  }
 }

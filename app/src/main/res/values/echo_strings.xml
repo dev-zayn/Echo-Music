@@ -315,6 +315,8 @@
     <string name="disable_load_more_when_repeat_all_desc">Don\'t auto load more songs and similar content when repeat all mode is enabled</string>
     <string name="pause_music_when_media_is_muted">Pause music when media is muted</string>
     <string name="resume_on_bluetooth_connect">Resume on Bluetooth connect</string>
+    <string name="autoplay_on_automotive_connect">Autoplay on Android Auto</string>
+    <string name="autoplay_on_automotive_connect_desc">Start last queue automatically when Android Auto connects</string>
     <string name="keep_screen_on_when_player_is_expanded">Keep screen on when player is expanded</string>
 
     <string name="crossfade">Crossfade</string>
@@ -426,6 +428,7 @@
     <string name="export_completed">Export completed</string>
     <string name="export_failed">Export failed: %1$s</string>
     <string name="export_channel_name">Music export</string>
+    <string name="cancel_exports">Cancel exports</string>
     <string name="filter_exported">Exported</string>
     <string name="add_to_playlist_desc">Add to one of your playlists</string>
     <string name="refetch_desc">Refetching the stream from YouTube Music</string>
@@ -782,6 +785,8 @@
     <string name="ai_provider_help">Get API Keys</string>
     <string name="ai_provider_openrouter_help">Visit openrouter.ai for free and paid models</string>
     <string name="ai_provider_requesty_help">Visit app.requesty.ai/api-keys</string>
+    <string name="ai_provider_opper_help">Visit platform.opper.ai</string>
+    <string name="ai_provider_api_route_help">Visit www.api-route.com/api-keys</string>
     <string name="ai_provider_mistral_help">Visit console.mistral.ai/api-keys</string>
     <string name="ai_provider_openai_help">Visit platform.openai.com/api-keys</string>
     <string name="ai_provider_claude_help">Visit console.anthropic.com/settings/keys</string>
@@ -1082,4 +1087,12 @@
     <string name="legacy_icon">Legacy Icon</string>
     <string name="legacy_icon_desc">Revert the app icon back to the original legacy design</string>
     <string name="clear_queue_confirm">Are you sure you want to clear upcoming songs from the queue?</string>
+    <string name="home_made_for_you">Made for you</string>
+    <string name="home_surprise_me">Surprise me</string>
+    <string name="home_shortcuts">Shortcuts</string>
+    <string name="home_shortcuts_desc">Show your pinned and most played items at the top of Home</string>
+    <string name="home_featured_carousel">Featured carousel</string>
+    <string name="home_featured_carousel_desc">Show the large auto-scrolling carousel on Home</string>
+    <string name="home_community_desc">Show community playlists on Home</string>
+    <string name="home_mood_and_genres_desc">Show mood and genre shortcuts on Home</string>
 </resources>

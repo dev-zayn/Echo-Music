@@ -96,7 +96,8 @@ fun YouTubeSongMenu(
   song: SongItem,
   navController: NavController,
   onDismiss: () -> Unit,
-  onHistoryRemoved: () -> Unit = {}
+  onHistoryRemoved: () -> Unit = {},
+  showSongHeader: Boolean = true,
 ) {
   val context = LocalContext.current
   val database = LocalDatabase.current
@@ -139,7 +140,7 @@ fun YouTubeSongMenu(
               android.widget.Toast.makeText(
                   context,
                   context.getString(R.string.export_directory_not_set),
-                  android.widget.Toast.LENGTH_SHORT
+                  android.widget.Toast.LENGTH_SHORT,
                 )
                 .show()
               onDismiss()
@@ -152,10 +153,10 @@ fun YouTubeSongMenu(
                 songArtist = artists.joinToString(", ") { it.name },
                 songAlbum = song.album?.name ?: "",
                 artworkUrl = song.thumbnail,
-                targetDirectoryUri = exportDirectoryUri
+                targetDirectoryUri = exportDirectoryUri,
               )
             }
-          }
+          },
         ) {
           androidx.compose.material3.Text("Yes")
         }
@@ -164,7 +165,7 @@ fun YouTubeSongMenu(
         androidx.compose.material3.OutlinedButton(onClick = { showReExportDialog = false }) {
           androidx.compose.material3.Text("No")
         }
-      }
+      },
     )
   }
 
@@ -179,7 +180,7 @@ fun YouTubeSongMenu(
       }
       listOf(song.id)
     },
-    onDismiss = { showChoosePlaylistDialog = false }
+    onDismiss = { showChoosePlaylistDialog = false },
   )
 
   var showSelectArtistDialog by rememberSaveable { mutableStateOf(false) }
@@ -225,70 +226,73 @@ fun YouTubeSongMenu(
     }
   }
 
-  ListItem(
-    headlineContent = {
-      Text(
-        text = song.title,
-        modifier = Modifier.basicMarquee(),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    },
-    supportingContent = {
-      Text(
-        text =
-          joinByBullet(
-            song.artists.joinToString { it.name },
-            song.duration?.let { makeTimeString(it * 1000L) },
-          )
-      )
-    },
-    leadingContent = {
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.size(ListThumbnailSize).clip(RoundedCornerShape(ThumbnailCornerRadius))
-      ) {
-        AsyncImage(
-          model = song.thumbnail,
-          contentDescription = null,
-          modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(ThumbnailCornerRadius))
+  if (showSongHeader) {
+    ListItem(
+      headlineContent = {
+        Text(
+          text = song.title,
+          modifier = Modifier.basicMarquee(),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
-      }
-    },
-    trailingContent = {
-      IconButton(
-        onClick = {
-          database.transaction {
-            librarySong.let { librarySong ->
-              val s: SongEntity
-              if (librarySong == null) {
-                insert(song.toMediaMetadata(), SongEntity::toggleLike)
-                s = song.toMediaMetadata().toSongEntity().let(SongEntity::toggleLike)
-              } else {
-                s = librarySong.song.toggleLike()
-                update(s)
-              }
-              syncUtils.likeSong(s)
-            }
-          }
-        },
-      ) {
-        Icon(
-          painter =
-            painterResource(
-              if (librarySong?.song?.liked == true) R.drawable.favorite
-              else R.drawable.favorite_border
+      },
+      supportingContent = {
+        Text(
+          text =
+            joinByBullet(
+              song.artists.joinToString { it.name },
+              song.duration?.let { makeTimeString(it * 1000L) },
             ),
-          tint =
-            if (librarySong?.song?.liked == true) MaterialTheme.colorScheme.error
-            else LocalContentColor.current,
-          contentDescription = null,
         )
-      }
-    },
-  )
+      },
+      leadingContent = {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier =
+            Modifier.size(ListThumbnailSize).clip(RoundedCornerShape(ThumbnailCornerRadius)),
+        ) {
+          AsyncImage(
+            model = song.thumbnail,
+            contentDescription = null,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(ThumbnailCornerRadius)),
+          )
+        }
+      },
+      trailingContent = {
+        IconButton(
+          onClick = {
+            database.transaction {
+              librarySong.let { librarySong ->
+                val s: SongEntity
+                if (librarySong == null) {
+                  insert(song.toMediaMetadata(), SongEntity::toggleLike)
+                  s = song.toMediaMetadata().toSongEntity().let(SongEntity::toggleLike)
+                } else {
+                  s = librarySong.song.toggleLike()
+                  update(s)
+                }
+                syncUtils.likeSong(s)
+              }
+            }
+          },
+        ) {
+          Icon(
+            painter =
+              painterResource(
+                if (librarySong?.song?.liked == true) R.drawable.favorite
+                else R.drawable.favorite_border,
+              ),
+            tint =
+              if (librarySong?.song?.liked == true) MaterialTheme.colorScheme.error
+              else LocalContentColor.current,
+            contentDescription = null,
+          )
+        }
+      },
+    )
 
-  Spacer(modifier = Modifier.height(12.dp))
+    Spacer(modifier = Modifier.height(12.dp))
+  }
 
   val bottomSheetPageState = LocalBottomSheetPageState.current
   val configuration = LocalConfiguration.current
@@ -316,14 +320,14 @@ fun YouTubeSongMenu(
                     painter = painterResource(R.drawable.radio),
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 },
                 text = stringResource(R.string.start_radio),
                 onClick = {
                   playerConnection.playQueue(YouTubeQueue.radio(song.toMediaMetadata()))
                   onDismiss()
-                }
+                },
               )
             } else null,
             NewAction(
@@ -332,11 +336,11 @@ fun YouTubeSongMenu(
                   painter = painterResource(R.drawable.playlist_add),
                   contentDescription = null,
                   modifier = Modifier.size(28.dp),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               },
               text = stringResource(R.string.add_to_an_playlist),
-              onClick = { showChoosePlaylistDialog = true }
+              onClick = { showChoosePlaylistDialog = true },
             ),
             NewAction(
               icon = {
@@ -344,7 +348,7 @@ fun YouTubeSongMenu(
                   painter = painterResource(R.drawable.share),
                   contentDescription = null,
                   modifier = Modifier.size(28.dp),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               },
               text = stringResource(R.string.share),
@@ -357,11 +361,11 @@ fun YouTubeSongMenu(
                   }
                 context.startActivity(Intent.createChooser(intent, null))
                 onDismiss()
-              }
-            )
+              },
+            ),
           ),
         columns = 3,
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 16.dp)
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 16.dp),
       )
     }
 
@@ -389,11 +393,11 @@ fun YouTubeSongMenu(
                       artist = artists.joinToString(", ") { it.name },
                       album = song.album?.name,
                       duration = durationMs,
-                      thumbnail = song.thumbnail
+                      thumbnail = song.thumbnail,
                     )
                   listenTogetherManager.suggestTrack(trackInfo)
                   onDismiss()
-                }
+                },
               )
             } else null,
             if (!isGuest) {
@@ -408,10 +412,10 @@ fun YouTubeSongMenu(
                 },
                 onClick = {
                   playerConnection.playNext(
-                    song.copy(thumbnail = song.thumbnail.resize(1200, 1200)).toMediaItem()
+                    song.copy(thumbnail = song.thumbnail.resize(1200, 1200)).toMediaItem(),
                   )
                   onDismiss()
-                }
+                },
               )
             } else null,
             if (!isGuest) {
@@ -427,10 +431,10 @@ fun YouTubeSongMenu(
                 onClick = {
                   playerConnection.addToQueue(song.toMediaItem())
                   onDismiss()
-                }
+                },
               )
-            } else null
-          )
+            } else null,
+          ),
       )
     }
 
@@ -457,8 +461,8 @@ fun YouTubeSongMenu(
                       onHistoryRemoved()
                       onDismiss()
                     }
-                  }
-                )
+                  },
+                ),
               )
             }
             add(
@@ -467,7 +471,7 @@ fun YouTubeSongMenu(
                   Text(
                     text =
                       if (isPinned) stringResource(R.string.unpin_from_speed_dial)
-                      else stringResource(R.string.pin_to_speed_dial)
+                      else stringResource(R.string.pin_to_speed_dial),
                   )
                 },
                 icon = {
@@ -485,8 +489,8 @@ fun YouTubeSongMenu(
                     }
                   }
                   onDismiss()
-                }
-              )
+                },
+              ),
             )
             add(
               Material3MenuItemData(
@@ -495,7 +499,7 @@ fun YouTubeSongMenu(
                     text =
                       if (librarySong?.song?.inLibrary != null)
                         stringResource(R.string.remove_from_library)
-                      else stringResource(R.string.add_to_library)
+                      else stringResource(R.string.add_to_library),
                   )
                 },
                 description = { Text(text = stringResource(R.string.add_to_library_desc)) },
@@ -504,7 +508,7 @@ fun YouTubeSongMenu(
                     painter =
                       painterResource(
                         if (librarySong?.song?.inLibrary != null) R.drawable.library_add_check
-                        else R.drawable.library_add
+                        else R.drawable.library_add,
                       ),
                     contentDescription = null,
                   )
@@ -523,10 +527,10 @@ fun YouTubeSongMenu(
                       addLibraryTokens(song.id, song.libraryAddToken, song.libraryRemoveToken)
                     }
                   }
-                }
-              )
+                },
+              ),
             )
-          }
+          },
       )
     }
 
@@ -550,7 +554,7 @@ fun YouTubeSongMenu(
                       song.id,
                       false,
                     )
-                  }
+                  },
                 )
               }
               Download.STATE_QUEUED,
@@ -567,7 +571,7 @@ fun YouTubeSongMenu(
                       song.id,
                       false,
                     )
-                  }
+                  },
                 )
               }
               else -> {
@@ -593,11 +597,11 @@ fun YouTubeSongMenu(
                       downloadRequest,
                       false,
                     )
-                  }
+                  },
                 )
               }
-            }
-          )
+            },
+          ),
       )
     }
 
@@ -614,7 +618,7 @@ fun YouTubeSongMenu(
                     icon = {
                       CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     },
-                    onClick = {}
+                    onClick = {},
                   )
                 isExported ->
                   Material3MenuItemData(
@@ -622,10 +626,10 @@ fun YouTubeSongMenu(
                     icon = {
                       Icon(
                         painter = painterResource(R.drawable.folder_managed),
-                        contentDescription = null
+                        contentDescription = null,
                       )
                     },
-                    onClick = { showReExportDialog = true }
+                    onClick = { showReExportDialog = true },
                   )
                 else ->
                   Material3MenuItemData(
@@ -642,7 +646,7 @@ fun YouTubeSongMenu(
                         android.widget.Toast.makeText(
                             context,
                             context.getString(R.string.export_directory_not_set),
-                            android.widget.Toast.LENGTH_SHORT
+                            android.widget.Toast.LENGTH_SHORT,
                           )
                           .show()
                         onDismiss()
@@ -655,13 +659,13 @@ fun YouTubeSongMenu(
                           songArtist = artists.joinToString(", ") { it.name },
                           songAlbum = song.album?.name ?: "",
                           artworkUrl = song.thumbnail,
-                          targetDirectoryUri = exportDirectoryUri
+                          targetDirectoryUri = exportDirectoryUri,
                         )
                       }
-                    }
+                    },
                   )
-              }
-            )
+              },
+            ),
         )
       }
     }
@@ -678,7 +682,7 @@ fun YouTubeSongMenu(
                 Icon(
                   painter = painterResource(R.drawable.notification),
                   contentDescription = null,
-                  modifier = Modifier.size(24.dp)
+                  modifier = Modifier.size(24.dp),
                 )
               },
               onClick = {
@@ -687,15 +691,15 @@ fun YouTubeSongMenu(
                     song.id,
                     song.title,
                     song.artists.joinToString { it.name },
-                    song.duration ?: 0
+                    song.duration ?: 0,
                   )
                 } else {
                   ringtoneViewModel.requestSettingsPermission(context)
                 }
                 onDismiss()
-              }
-            )
-          )
+              },
+            ),
+          ),
       )
     }
 
@@ -723,8 +727,8 @@ fun YouTubeSongMenu(
                     } else {
                       showSelectArtistDialog = true
                     }
-                  }
-                )
+                  },
+                ),
               )
             }
             song.album?.let { album ->
@@ -741,8 +745,8 @@ fun YouTubeSongMenu(
                   onClick = {
                     navController.navigate("album/${album.id}")
                     onDismiss()
-                  }
-                )
+                  },
+                ),
               )
             }
             add(
@@ -758,10 +762,10 @@ fun YouTubeSongMenu(
                 onClick = {
                   onDismiss()
                   bottomSheetPageState.show { ShowMediaInfo(song.id) }
-                }
-              )
+                },
+              ),
             )
-          }
+          },
       )
     }
   }

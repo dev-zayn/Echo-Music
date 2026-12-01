@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +64,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -89,6 +91,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -119,6 +122,7 @@ import echo.music.iad1tya.ui.component.SongListItem
 import echo.music.iad1tya.ui.component.SortHeader
 import echo.music.iad1tya.ui.menu.SelectionSongMenu
 import echo.music.iad1tya.ui.menu.SongMenu
+import echo.music.iad1tya.utils.launchSafely
 import echo.music.iad1tya.utils.rememberPreference
 import echo.music.iad1tya.viewmodels.LocalSongsScanState
 import echo.music.iad1tya.viewmodels.LocalSongsViewModel
@@ -138,6 +142,7 @@ fun LocalSongScreen(
   navController: NavController,
   onBack: () -> Unit = { navController.navigateUp() },
   isEmbedded: Boolean = false,
+  filterContent: (@Composable () -> Unit)? = null,
   viewModel: LocalSongsViewModel = hiltViewModel(),
 ) {
   val context = LocalContext.current
@@ -271,10 +276,9 @@ fun LocalSongScreen(
     remember(songs, query, sortType, sortDescending, collator) {
       derivedStateOf {
         val normalizedQuery = query.trim()
-        val supportedSongs =
-          songs.filter { song ->
-            song.format == null || SupportedLocalAudio.isSupportedMimeType(song.format?.mimeType)
-          }
+        val supportedSongs = songs.filter { song ->
+          song.format == null || SupportedLocalAudio.isSupportedMimeType(song.format?.mimeType)
+        }
         val filteredSongs =
           if (normalizedQuery.isBlank()) {
             supportedSongs
@@ -322,10 +326,10 @@ fun LocalSongScreen(
       onFilterModeChange = { onFilterModeNameChange(it.name) },
       excludedFolders = excludedFolders,
       onExcludedFoldersChange = onExcludedFoldersChange,
-      onAddExcludedFolder = { excludedFolderPickerLauncher.launch(null) },
+      onAddExcludedFolder = { excludedFolderPickerLauncher.launchSafely(null, context) },
       includedFolders = includedFolders,
       onIncludedFoldersChange = onIncludedFoldersChange,
-      onAddIncludedFolder = { includedFolderPickerLauncher.launch(null) },
+      onAddIncludedFolder = { includedFolderPickerLauncher.launchSafely(null, context) },
       sheetState = scanSheetState,
       onDismiss = { showScanSheet = false },
       onPrimaryAction = {
@@ -338,20 +342,8 @@ fun LocalSongScreen(
     )
   }
 
-  val topPadding =
-    if (isEmbedded) {
-      LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateTopPadding()
-    } else {
-      0.dp
-    }
-
-  Scaffold(
-    modifier =
-      Modifier.fillMaxSize()
-        .padding(top = topPadding)
-        .nestedScroll(scrollBehavior.nestedScrollConnection),
-    containerColor = MaterialTheme.colorScheme.surface,
-    topBar = {
+  val topBarContent =
+    @Composable {
       AnimatedContent(
         targetState = inSelectMode to isSearchActive,
         transitionSpec = {
@@ -383,7 +375,7 @@ fun LocalSongScreen(
                     selection.clear()
                     selection.addAll(visibleSongs.map { it.id })
                   }
-                }
+                },
               )
               IconButton(
                 enabled = selection.isNotEmpty(),
@@ -392,19 +384,19 @@ fun LocalSongScreen(
                     SelectionSongMenu(
                       songSelection = selection.mapNotNull { id -> songs.find { it.id == id } },
                       onDismiss = menuState::dismiss,
-                      clearAction = onExitSelectionMode
+                      clearAction = onExitSelectionMode,
                     )
                   }
-                }
+                },
               ) {
                 Icon(painter = painterResource(R.drawable.more_vert), contentDescription = null)
               }
             },
             colors =
               TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
               ),
-            windowInsets = if (isEmbedded) WindowInsets(0.dp) else TopAppBarDefaults.windowInsets
+            windowInsets = TopAppBarDefaults.windowInsets,
           )
         } else if (searching) {
           SearchBar(
@@ -450,7 +442,7 @@ fun LocalSongScreen(
               Modifier.fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(top = 8.dp, bottom = 4.dp),
-            windowInsets = if (isEmbedded) WindowInsets(0.dp) else SearchBarDefaults.windowInsets,
+            windowInsets = SearchBarDefaults.windowInsets,
           ) {}
         } else {
           LargeTopAppBar(
@@ -490,113 +482,156 @@ fun LocalSongScreen(
                 scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
               ),
             scrollBehavior = scrollBehavior,
-            windowInsets = if (isEmbedded) WindowInsets(0.dp) else TopAppBarDefaults.windowInsets,
+            windowInsets = TopAppBarDefaults.windowInsets,
           )
         }
       }
-    },
-  ) { paddingValues ->
-    LazyColumn(
-      state = listState,
-      modifier = Modifier.fillMaxSize().padding(paddingValues),
-      contentPadding =
-        PaddingValues(
-          top = 12.dp,
-          bottom = bottomContentPadding,
-        ),
-    ) {
-      item(
-        key = "controls",
-        contentType = CONTENT_TYPE_HEADER,
-      ) {
-        LocalSongControlsCard(
-          sortType = sortType,
-          sortDescending = sortDescending,
-          visibleSongCount = visibleSongs.size,
-          onSortTypeChange = { onSortTypeNameChange(it.name) },
-          onSortDescendingChange = onSortDescendingChange,
-        )
-      }
+    }
 
-      if (visibleSongs.isEmpty()) {
+  val mainContent =
+    @Composable { paddingValues: PaddingValues ->
+      LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().padding(paddingValues),
+        contentPadding =
+          if (isEmbedded) {
+            LocalPlayerAwareWindowInsets.current.asPaddingValues()
+          } else {
+            PaddingValues(
+              top = 12.dp,
+              bottom = bottomContentPadding,
+            )
+          },
+      ) {
+        if (isEmbedded && filterContent != null) {
+          item(
+            key = "filter",
+            contentType = CONTENT_TYPE_HEADER,
+          ) {
+            filterContent()
+          }
+        }
+
+        if (isEmbedded && isSearchActive) {
+          item(
+            key = "embedded_search",
+            contentType = CONTENT_TYPE_HEADER,
+          ) {
+            SearchBar(
+              inputField = {
+                SearchBarDefaults.InputField(
+                  query = query,
+                  onQueryChange = { query = it },
+                  onSearch = { isSearchActive = false },
+                  expanded = false,
+                  onExpandedChange = {},
+                  placeholder = { Text(text = stringResource(R.string.search_library)) },
+                  leadingIcon = {
+                    IconButton(
+                      onClick = {
+                        query = ""
+                        isSearchActive = false
+                      },
+                    ) {
+                      Icon(
+                        painter = painterResource(R.drawable.arrow_back),
+                        contentDescription = stringResource(R.string.back_button_desc),
+                      )
+                    }
+                  },
+                  trailingIcon =
+                    if (query.isNotEmpty()) {
+                      {
+                        IconButton(onClick = { query = "" }) {
+                          Icon(
+                            painter = painterResource(R.drawable.close),
+                            contentDescription = stringResource(R.string.close),
+                          )
+                        }
+                      }
+                    } else {
+                      null
+                    },
+                )
+              },
+              expanded = false,
+              onExpandedChange = {},
+              modifier =
+                Modifier.fillMaxWidth()
+                  .padding(horizontal = 16.dp)
+                  .padding(top = 8.dp, bottom = 4.dp),
+              windowInsets = WindowInsets(0.dp),
+            ) {}
+          }
+        }
+
         item(
-          key = "empty",
+          key = "controls",
           contentType = CONTENT_TYPE_HEADER,
         ) {
-          LocalSongEmptyState(query = query)
+          LocalSongControlsCard(
+            sortType = sortType,
+            sortDescending = sortDescending,
+            visibleSongCount = visibleSongs.size,
+            onSortTypeChange = { onSortTypeNameChange(it.name) },
+            onSortDescendingChange = onSortDescendingChange,
+            onSearchClick =
+              if (isEmbedded) {
+                { isSearchActive = !isSearchActive }
+              } else null,
+            onScanClick =
+              if (isEmbedded) {
+                { showScanSheet = true }
+              } else null,
+          )
         }
-      } else {
 
-        itemsIndexed(
-          items = visibleSongs,
-          key = { _, item -> item.id },
-          contentType = { _, _ -> CONTENT_TYPE_SONG },
-        ) { index, song ->
-          val onCheckedChange: (Boolean) -> Unit = {
-            if (it) {
-              selection.add(song.id)
-            } else {
-              selection.remove(song.id)
-            }
-          }
-          SongListItem(
-            song = song,
-            showInLibraryIcon = false,
-            showDownloadIcon = false,
-            shape = echo.music.iad1tya.utils.listItemShape(index, visibleSongs.size),
-            isActive = song.id == mediaMetadata?.id,
-            isPlaying = isPlaying,
-            trailingContent = {
-              if (inSelectMode) {
-                Checkbox(checked = selection.contains(song.id), onCheckedChange = onCheckedChange)
-              } else {
-                IconButton(
-                  onClick = {
-                    menuState.show {
-                      SongMenu(
-                        originalSong = song,
-                        navController = navController,
-                        onDismiss = menuState::dismiss,
-                      )
-                    }
-                  },
-                ) {
-                  Icon(
-                    painter = painterResource(R.drawable.more_vert),
-                    contentDescription = null,
-                  )
+        if (visibleSongs.isEmpty()) {
+          item(
+            key = "empty",
+            contentType = CONTENT_TYPE_HEADER,
+          ) {
+            LocalSongEmptyState(
+              query = query,
+              scanState = scanState,
+              hasStoragePermission = hasStoragePermission,
+              onScan = {
+                if (hasStoragePermission) {
+                  viewModel.scanDevice(scanConfig)
+                } else {
+                  permissionLauncher.launch(storagePermission)
                 }
+              },
+              onConfigureFolders = { showScanSheet = true },
+            )
+          }
+        } else {
+
+          itemsIndexed(
+            items = visibleSongs,
+            key = { _, item -> item.id },
+            contentType = { _, _ -> CONTENT_TYPE_SONG },
+          ) { index, song ->
+            val onCheckedChange: (Boolean) -> Unit = {
+              if (it) {
+                selection.add(song.id)
+              } else {
+                selection.remove(song.id)
               }
-            },
-            modifier =
-              Modifier.fillMaxWidth()
-                .combinedClickable(
-                  onClick = {
-                    if (inSelectMode) {
-                      onCheckedChange(!selection.contains(song.id))
-                    } else if (song.id == mediaMetadata?.id) {
-                      playerConnection.player.togglePlayPause()
-                    } else {
-                      playerConnection.playQueue(
-                        ListQueue(
-                          title =
-                            if (query.isBlank()) {
-                              context.getString(R.string.local_history)
-                            } else {
-                              context.getString(R.string.queue_searched_songs)
-                            },
-                          items = queueItems,
-                          startIndex = index,
-                        ),
-                      )
-                    }
-                  },
-                  onLongClick = {
-                    if (!inSelectMode) {
-                      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                      inSelectMode = true
-                      onCheckedChange(true)
-                    } else {
+            }
+            SongListItem(
+              song = song,
+              showInLibraryIcon = false,
+              showDownloadIcon = false,
+              shape = echo.music.iad1tya.utils.listItemShape(index, visibleSongs.size),
+              isActive = song.id == mediaMetadata?.id,
+              isPlaying = isPlaying,
+              trailingContent = {
+                if (inSelectMode) {
+                  Checkbox(checked = selection.contains(song.id), onCheckedChange = onCheckedChange)
+                } else {
+                  IconButton(
+                    onClick = {
                       menuState.show {
                         SongMenu(
                           originalSong = song,
@@ -604,14 +639,126 @@ fun LocalSongScreen(
                           onDismiss = menuState::dismiss,
                         )
                       }
-                    }
-                  },
-                )
-                .padding(horizontal = 16.dp)
-                .animateItem(),
-          )
+                    },
+                  ) {
+                    Icon(
+                      painter = painterResource(R.drawable.more_vert),
+                      contentDescription = null,
+                    )
+                  }
+                }
+              },
+              modifier =
+                Modifier.fillMaxWidth()
+                  .combinedClickable(
+                    onClick = {
+                      if (inSelectMode) {
+                        onCheckedChange(!selection.contains(song.id))
+                      } else if (song.id == mediaMetadata?.id) {
+                        playerConnection.player.togglePlayPause()
+                      } else {
+                        playerConnection.playQueue(
+                          ListQueue(
+                            title =
+                              if (query.isBlank()) {
+                                context.getString(R.string.local_history)
+                              } else {
+                                context.getString(R.string.queue_searched_songs)
+                              },
+                            items = queueItems,
+                            startIndex = index,
+                          ),
+                        )
+                      }
+                    },
+                    onLongClick = {
+                      if (!inSelectMode) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        inSelectMode = true
+                        onCheckedChange(true)
+                      } else {
+                        menuState.show {
+                          SongMenu(
+                            originalSong = song,
+                            navController = navController,
+                            onDismiss = menuState::dismiss,
+                          )
+                        }
+                      }
+                    },
+                  )
+                  .padding(horizontal = 16.dp)
+                  .animateItem(),
+            )
+          }
         }
       }
+    }
+
+  if (isEmbedded) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      mainContent(PaddingValues(0.dp))
+
+      androidx.compose.animation.AnimatedVisibility(
+        visible = inSelectMode,
+        enter = androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter),
+      ) {
+        TopAppBar(
+          title = {
+            Text(pluralStringResource(R.plurals.n_selected, selection.size, selection.size))
+          },
+          navigationIcon = {
+            IconButton(onClick = onExitSelectionMode) {
+              Icon(
+                painter = painterResource(R.drawable.close),
+                contentDescription = null,
+              )
+            }
+          },
+          actions = {
+            Checkbox(
+              checked = selection.size == visibleSongs.size && selection.isNotEmpty(),
+              onCheckedChange = {
+                if (selection.size == visibleSongs.size) {
+                  selection.clear()
+                } else {
+                  selection.clear()
+                  selection.addAll(visibleSongs.map { it.id })
+                }
+              },
+            )
+            IconButton(
+              enabled = selection.isNotEmpty(),
+              onClick = {
+                menuState.show {
+                  SelectionSongMenu(
+                    songSelection = selection.mapNotNull { id -> songs.find { it.id == id } },
+                    onDismiss = menuState::dismiss,
+                    clearAction = onExitSelectionMode,
+                  )
+                }
+              },
+            ) {
+              Icon(painter = painterResource(R.drawable.more_vert), contentDescription = null)
+            }
+          },
+          colors =
+            TopAppBarDefaults.topAppBarColors(
+              containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+            ),
+          windowInsets = WindowInsets(0.dp),
+        )
+      }
+    }
+  } else {
+    Scaffold(
+      modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+      containerColor = MaterialTheme.colorScheme.surface,
+      topBar = topBarContent,
+    ) { paddingValues ->
+      mainContent(paddingValues)
     }
   }
 }
@@ -654,10 +801,12 @@ private fun LocalSongControlsCard(
   visibleSongCount: Int,
   onSortTypeChange: (LocalSongSortType) -> Unit,
   onSortDescendingChange: (Boolean) -> Unit,
+  onSearchClick: (() -> Unit)? = null,
+  onScanClick: (() -> Unit)? = null,
 ) {
   Row(
     verticalAlignment = Alignment.CenterVertically,
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 8.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
   ) {
     SortHeader(
       sortType = sortType,
@@ -680,51 +829,136 @@ private fun LocalSongControlsCard(
       text = pluralStringResource(R.plurals.n_song, visibleSongCount, visibleSongCount),
       style = MaterialTheme.typography.titleSmall,
       color = MaterialTheme.colorScheme.secondary,
+      modifier = Modifier.padding(end = 4.dp),
     )
+
+    if (onSearchClick != null) {
+      IconButton(onClick = onSearchClick, modifier = Modifier.size(36.dp)) {
+        Icon(
+          painter = painterResource(R.drawable.search),
+          contentDescription = stringResource(R.string.search),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+    }
+
+    if (onScanClick != null) {
+      IconButton(onClick = onScanClick, modifier = Modifier.size(36.dp)) {
+        Icon(
+          painter = painterResource(R.drawable.tune),
+          contentDescription = stringResource(R.string.local_songs_scan_title),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+    }
   }
 }
 
 @Composable
 private fun LocalSongEmptyState(
   query: String,
+  scanState: LocalSongsScanState,
+  hasStoragePermission: Boolean,
+  onScan: () -> Unit,
+  onConfigureFolders: () -> Unit,
 ) {
-  Surface(
-    shape = AbsoluteSmoothCornerShape(28.dp, 60),
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
   ) {
-    Column(
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-      modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
-    ) {
-      Icon(
-        painter =
-          painterResource(if (query.isBlank()) R.drawable.music_note else R.drawable.search),
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(28.dp),
-      )
-      Text(
-        text =
-          if (query.isBlank()) {
-            stringResource(R.string.local_songs_empty_title)
-          } else {
-            stringResource(R.string.local_songs_no_matches_title)
-          },
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-      )
-      Text(
-        text =
-          if (query.isBlank()) {
-            stringResource(R.string.local_songs_empty_desc)
-          } else {
-            stringResource(R.string.local_songs_no_matches_desc)
-          },
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+    Icon(
+      painter =
+        painterResource(
+          if (query.isNotBlank()) R.drawable.search else R.drawable.music_note,
+        ),
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+      modifier = Modifier.size(56.dp),
+    )
+
+    Spacer(modifier = Modifier.height(16.dp))
+
+    Text(
+      text =
+        if (query.isBlank()) {
+          stringResource(R.string.local_songs_empty_title)
+        } else {
+          stringResource(R.string.local_songs_no_matches_title)
+        },
+      style = MaterialTheme.typography.titleMedium,
+      fontWeight = FontWeight.Bold,
+      color = MaterialTheme.colorScheme.onSurface,
+      textAlign = TextAlign.Center,
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    Text(
+      text =
+        if (query.isBlank()) {
+          stringResource(R.string.local_songs_empty_desc)
+        } else {
+          stringResource(R.string.local_songs_no_matches_desc)
+        },
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      textAlign = TextAlign.Center,
+    )
+
+    if (query.isBlank()) {
+      Spacer(modifier = Modifier.height(20.dp))
+
+      Button(
+        onClick = onScan,
+        shape = RoundedCornerShape(16.dp),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+          ),
+      ) {
+        Icon(
+          painter =
+            painterResource(
+              if (scanState.isScanning) R.drawable.sync else R.drawable.search,
+            ),
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text =
+            if (scanState.isScanning) {
+              stringResource(R.string.scanning_device)
+            } else if (!hasStoragePermission) {
+              "Grant Storage Access"
+            } else {
+              stringResource(R.string.scan_device)
+            },
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+
+      Spacer(modifier = Modifier.height(6.dp))
+
+      TextButton(
+        onClick = onConfigureFolders,
+      ) {
+        Icon(
+          painter = painterResource(R.drawable.tune),
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.local_songs_scan_filters_title),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
     }
   }
 }
@@ -732,7 +966,7 @@ private fun LocalSongEmptyState(
 @OptIn(
   ExperimentalMaterial3Api::class,
   ExperimentalMaterial3ExpressiveApi::class,
-  ExperimentalLayoutApi::class
+  ExperimentalLayoutApi::class,
 )
 @Composable
 private fun LocalSongScanSheet(
@@ -1093,7 +1327,7 @@ private fun LocalSongScanSheet(
                           if (!scanState.isScanning) {
                             onAddExcludedFolder()
                           }
-                        }
+                        },
                       ),
                 ) {
                   Icon(
@@ -1162,7 +1396,7 @@ private fun LocalSongScanSheet(
                           if (!scanState.isScanning) {
                             onAddIncludedFolder()
                           }
-                        }
+                        },
                       ),
                 ) {
                   Icon(
@@ -1471,8 +1705,11 @@ private fun ScanSheetInfoRow(
 
 private fun Uri.toExcludedFolderEntry(): String? {
   if (!DocumentsContract.isTreeUri(this)) return null
-  val treeDocumentId =
-    runCatching { DocumentsContract.getTreeDocumentId(this) }.getOrNull().orEmpty()
+  val treeDocumentId = runCatching {
+    DocumentsContract.getTreeDocumentId(this)
+  }
+    .getOrNull()
+    .orEmpty()
   val relativeFolder = treeDocumentId.substringAfter(':', missingDelimiterValue = treeDocumentId)
   return LocalSongScanConfig.normalizeFolderEntry(relativeFolder).takeIf(String::isNotEmpty)
 }

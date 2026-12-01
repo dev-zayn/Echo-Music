@@ -47,6 +47,7 @@ import echo.music.iad1tya.ui.theme.GoogleSansFontFamily
 import echo.music.iad1tya.ui.theme.OutfitFontFamily
 import echo.music.iad1tya.ui.theme.PlusJakartaSansFontFamily
 import echo.music.iad1tya.ui.theme.SansFlexFontFamily
+import echo.music.iad1tya.utils.launchSafely
 import echo.music.iad1tya.utils.rememberPreference
 import java.io.File
 import java.io.FileOutputStream
@@ -118,18 +119,18 @@ fun FontSelectionScreen(
   Column(
     Modifier.windowInsetsPadding(
         LocalPlayerAwareWindowInsets.current.only(
-          androidx.compose.foundation.layout.WindowInsetsSides.Horizontal
-        )
+          androidx.compose.foundation.layout.WindowInsetsSides.Horizontal,
+        ),
       )
       .fillMaxSize()
-      .padding(horizontal = 16.dp)
+      .padding(horizontal = 16.dp),
   ) {
     Spacer(
       Modifier.windowInsetsPadding(
         LocalPlayerAwareWindowInsets.current.only(
-          androidx.compose.foundation.layout.WindowInsetsSides.Top
-        )
-      )
+          androidx.compose.foundation.layout.WindowInsetsSides.Top,
+        ),
+      ),
     )
     Spacer(modifier = Modifier.height(16.dp))
 
@@ -139,9 +140,9 @@ fun FontSelectionScreen(
       colors =
         CardDefaults.cardColors(
           containerColor = MaterialTheme.colorScheme.primaryContainer,
-          contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
-      modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
+      modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
     ) {
       Column(modifier = Modifier.fillMaxWidth().padding(24.dp)) {
         Text(
@@ -149,7 +150,7 @@ fun FontSelectionScreen(
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.primary,
           fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(bottom = 8.dp)
+          modifier = Modifier.padding(bottom = 8.dp),
         )
 
         Text(
@@ -157,14 +158,14 @@ fun FontSelectionScreen(
           fontFamily = activeFontFamily,
           style = MaterialTheme.typography.headlineMedium,
           color = MaterialTheme.colorScheme.onPrimaryContainer,
-          modifier = Modifier.padding(bottom = 12.dp)
+          modifier = Modifier.padding(bottom = 12.dp),
         )
 
         Text(
           text =
             "Expressive typeface is applied to display, headlines, and titles. Body copy and labels remain in the system font for maximum readability.",
           style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+          color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
         )
       }
     }
@@ -187,52 +188,52 @@ fun FontSelectionScreen(
               description = {
                 Text(
                   text = stringResource(R.string.font_system_desc),
-                  fontFamily = FontFamily.Default
+                  fontFamily = FontFamily.Default,
                 )
               },
-              onClick = { onSelectedFontChange(AppFont.SYSTEM.value) }
+              onClick = { onSelectedFontChange(AppFont.SYSTEM.value) },
             ),
             Material3SettingsItem(
               customIcon = {
                 AnimatedRadioButton(
                   selected = selectedFont == AppFont.GOOGLE_SANS.value,
-                  onClick = null
+                  onClick = null,
                 )
               },
               title = {
                 Text(
                   text = stringResource(R.string.font_google_sans),
-                  fontFamily = GoogleSansFontFamily
+                  fontFamily = GoogleSansFontFamily,
                 )
               },
               description = {
                 Text(
                   text = stringResource(R.string.font_google_sans_desc),
-                  fontFamily = GoogleSansFontFamily
+                  fontFamily = GoogleSansFontFamily,
                 )
               },
-              onClick = { onSelectedFontChange(AppFont.GOOGLE_SANS.value) }
+              onClick = { onSelectedFontChange(AppFont.GOOGLE_SANS.value) },
             ),
             Material3SettingsItem(
               customIcon = {
                 AnimatedRadioButton(
                   selected = selectedFont == AppFont.SANS_FLEX.value,
-                  onClick = null
+                  onClick = null,
                 )
               },
               title = {
                 Text(
                   text = stringResource(R.string.font_sans_flex),
-                  fontFamily = SansFlexFontFamily
+                  fontFamily = SansFlexFontFamily,
                 )
               },
               description = {
                 Text(
                   text = stringResource(R.string.font_sans_flex_desc),
-                  fontFamily = SansFlexFontFamily
+                  fontFamily = SansFlexFontFamily,
                 )
               },
-              onClick = { onSelectedFontChange(AppFont.SANS_FLEX.value) }
+              onClick = { onSelectedFontChange(AppFont.SANS_FLEX.value) },
             ),
             Material3SettingsItem(
               customIcon = {
@@ -244,31 +245,31 @@ fun FontSelectionScreen(
               description = {
                 Text(
                   text = stringResource(R.string.font_outfit_desc),
-                  fontFamily = OutfitFontFamily
+                  fontFamily = OutfitFontFamily,
                 )
               },
-              onClick = { onSelectedFontChange(AppFont.OUTFIT.value) }
+              onClick = { onSelectedFontChange(AppFont.OUTFIT.value) },
             ),
             Material3SettingsItem(
               customIcon = {
                 AnimatedRadioButton(
                   selected = selectedFont == AppFont.PLUS_JAKARTA_SANS.value,
-                  onClick = null
+                  onClick = null,
                 )
               },
               title = {
                 Text(
                   text = stringResource(R.string.font_plus_jakarta_sans),
-                  fontFamily = PlusJakartaSansFontFamily
+                  fontFamily = PlusJakartaSansFontFamily,
                 )
               },
               description = {
                 Text(
                   text = stringResource(R.string.font_plus_jakarta_sans_desc),
-                  fontFamily = PlusJakartaSansFontFamily
+                  fontFamily = PlusJakartaSansFontFamily,
                 )
               },
-              onClick = { onSelectedFontChange(AppFont.PLUS_JAKARTA_SANS.value) }
+              onClick = { onSelectedFontChange(AppFont.PLUS_JAKARTA_SANS.value) },
             ),
             Material3SettingsItem(
               customIcon = {
@@ -280,11 +281,11 @@ fun FontSelectionScreen(
               description = {
                 Text(
                   text = stringResource(R.string.font_custom_desc),
-                  fontFamily = FontFamily.Default
+                  fontFamily = FontFamily.Default,
                 )
               },
               trailingContent = {
-                TextButton(onClick = { fontPickerLauncher.launch("*/*") }) {
+                TextButton(onClick = { fontPickerLauncher.launchSafely("*/*", context) }) {
                   Text(stringResource(R.string.import_custom_font))
                 }
               },
@@ -293,22 +294,22 @@ fun FontSelectionScreen(
                   if (customFontPath.isNotEmpty() && File(customFontPath).exists()) {
                     onSelectedFontChange(AppFont.CUSTOM.value)
                   } else {
-                    fontPickerLauncher.launch("*/*")
+                    fontPickerLauncher.launchSafely("*/*", context)
                   }
                 } else {
-                  fontPickerLauncher.launch("*/*")
+                  fontPickerLauncher.launchSafely("*/*", context)
                 }
-              }
-            )
-          )
+              },
+            ),
+          ),
       )
       Spacer(modifier = Modifier.height(36.dp))
       Spacer(
         Modifier.windowInsetsPadding(
           LocalPlayerAwareWindowInsets.current.only(
-            androidx.compose.foundation.layout.WindowInsetsSides.Bottom
-          )
-        )
+            androidx.compose.foundation.layout.WindowInsetsSides.Bottom,
+          ),
+        ),
       )
     }
   }
@@ -325,6 +326,6 @@ fun FontSelectionScreen(
           contentDescription = null,
         )
       }
-    }
+    },
   )
 }
