@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../core/utils.dart';
 import '../../data/database.dart';
-import '../../data/download_manager.dart';
 import '../../data/settings.dart';
 import '../../innertube/models/yt_item.dart';
 import '../../innertube/pages/pages.dart';
 import '../../innertube/youtube.dart';
 import '../../playback/media_metadata.dart';
 import '../../playback/player_controller.dart';
+import '../components/collection_download_button.dart';
 import '../components/common.dart';
 import '../components/items.dart';
 import '../components/menus.dart';
@@ -151,26 +151,11 @@ class _AlbumScreenState extends State<AlbumScreen> {
                                 children: [
                                   _BookmarkButton(album: album, songs: songs),
                                   const SizedBox(width: 4),
-                                  RoundIconButton(
-                                    icon: Icons.download_rounded,
-                                    size: 40,
-                                    onPressed: songs.isEmpty
-                                        ? null
-                                        : () {
-                                            DownloadManager.instance
-                                                .downloadAll(
-                                                  songs
-                                                      .map(
-                                                        MediaMetadata
-                                                            .fromSongItem,
-                                                      )
-                                                      .toList(),
-                                                );
-                                            showSnack(
-                                              context,
-                                              'Downloading ${songs.length} songs',
-                                            );
-                                          },
+                                  CollectionDownloadButton(
+                                    songIds: [for (final s in songs) s.id],
+                                    songs: () async => songs
+                                        .map(MediaMetadata.fromSongItem)
+                                        .toList(),
                                   ),
                                   const SizedBox(width: 4),
                                   RoundIconButton(

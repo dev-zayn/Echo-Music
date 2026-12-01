@@ -17,13 +17,39 @@ Future<void> showQueueSheet(BuildContext context) {
       minChildSize: 0.4,
       maxChildSize: 0.95,
       expand: false,
-      builder: (ctx, controller) => const _QueueBody(),
+      // Own messenger + scaffold so the "Removed from queue" snackbar shows
+      // inside the sheet instead of behind it.
+      builder: (ctx, controller) => const ScaffoldMessenger(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: _QueueBody(),
+        ),
+      ),
     ),
   );
 }
 
 class _QueueBody extends StatelessWidget {
   const _QueueBody();
+
+  /// Swipe-to-remove with an Undo that puts the song back where it was
+  /// (port of `Queue.kt`'s "Removed from queue" snackbar).
+  void _removeWithUndo(BuildContext context, int index, MediaMetadata item) {
+    final handler = player.handler;
+    handler.removeFromQueue(index);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('Removed from queue'),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => handler.insertIntoQueue(index, item),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,7 +135,7 @@ class _QueueBody extends StatelessWidget {
                           color: theme.colorScheme.onErrorContainer,
                         ),
                       ),
-                      onDismissed: (_) => handler.removeFromQueue(i),
+                      onDismissed: (_) => _removeWithUndo(context, i, m),
                       child: NowPlayingAware(
                         id: m.id,
                         builder: (context, active, playing) => MediaListTile(

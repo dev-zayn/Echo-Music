@@ -6,6 +6,11 @@ const musicVideoTypeAtv = 'MUSIC_VIDEO_TYPE_ATV';
 const musicVideoTypeOmv = 'MUSIC_VIDEO_TYPE_OMV';
 const musicVideoTypeUgc = 'MUSIC_VIDEO_TYPE_UGC';
 
+/// Podcast episodes are videos of this type. The port has no podcast pages:
+/// episodes are only parsed so YouTube Music shelves keep their items, and
+/// the music Home drops them (see [YTItemListFilters.filterPodcasts]).
+const musicVideoTypePodcastEpisode = 'MUSIC_VIDEO_TYPE_PODCAST_EPISODE';
+
 class WatchEndpoint {
   final String? videoId;
   final String? playlistId;
@@ -176,6 +181,8 @@ class SongItem implements YTItem {
 
   bool get isVideoSong =>
       musicVideoType != null && musicVideoType != musicVideoTypeAtv;
+
+  bool get isPodcastEpisode => musicVideoType == musicVideoTypePodcastEpisode;
 
   String get artistsText => artists.map((a) => a.name).join(', ');
 
@@ -431,6 +438,10 @@ extension YTItemListFilters<T extends YTItem> on List<T> {
   List<T> filterYoutubeShorts(bool enabled) => enabled
       ? where((i) => !(i is PlaylistItem && i.id.startsWith('SS'))).toList()
       : this;
+
+  /// Drops podcast episodes, which have no place on the music Home.
+  List<T> filterPodcasts() =>
+      where((i) => !(i is SongItem && i.isPodcastEpisode)).toList();
 }
 
 class AccountInfo {

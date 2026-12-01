@@ -4,7 +4,7 @@ import '../data/settings.dart';
 
 /// Echo Music design system (see DESIGN.md): seed-based Material color
 /// scheme, translucent `surfaceVariant @ 0.3` cards with 24dp radii, pure
-/// black option, bold uppercase section titles.
+/// black option, bold sentence-case section titles.
 class EchoTheme {
   EchoTheme._();
 

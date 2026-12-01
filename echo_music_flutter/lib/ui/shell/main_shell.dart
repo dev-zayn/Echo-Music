@@ -10,9 +10,15 @@ import '../screens/library_screen.dart';
 import '../screens/search_screen.dart';
 import 'app_navigator.dart';
 import 'floating_nav_bar.dart';
+import 'nav_collapse.dart';
 
 /// Root layout: tab navigators + floating nav bar + mini player + the
 /// expandable full-screen player overlay.
+///
+/// Scrolling a tab's content down collapses the nav bar into a small pill on
+/// the left showing the active tab, and the mini player drops down beside it
+/// (port of the scroll-collapsing `FloatingNavigationToolbar`). Scrolling up
+/// or tapping the pill brings the bar back.
 class MainShell extends StatefulWidget {
   final int initialTab;
   const MainShell({super.key, this.initialTab = 0});
@@ -21,13 +27,21 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell>
-    with SingleTickerProviderStateMixin {
+class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
   late final AnimationController _playerAnim;
+  late final AnimationController _navAnim;
+  final _navCollapse = NavCollapseController();
   double _dragStart = 0;
 
-  static const double navBarHeight = 64;
+  static const double navBarHeight = FloatingNavBar.height;
   static const double miniPlayerHeight = 64;
+
+  /// Gap between the mini player and the nav bar, stacked or side by side.
+  static const double _chromeGap = 8;
+
+  /// The nav bar and mini player stay a centred floating cluster in wide
+  /// (landscape, tablet, desktop) windows, as the toolbar's 480dp cap.
+  static const double _maxChromeWidth = 480;
 
   @override
   void initState() {
@@ -37,11 +51,31 @@ class _MainShellState extends State<MainShell>
       vsync: this,
       duration: const Duration(milliseconds: 320),
     );
+    _navAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    );
+    _navCollapse.addListener(_onNavCollapseChanged);
     AppNavigator.playerExpanded.addListener(_onPlayerExpandedChanged);
-    AppNavigator.currentTab.addListener(_rebuild);
+    AppNavigator.currentTab.addListener(_onTabChanged);
   }
 
-  void _rebuild() => setState(() {});
+  void _onTabChanged() {
+    // A tab opened another way (e.g. Explore's search pill) starts unscrolled.
+    _navCollapse.expand();
+    setState(() {});
+  }
+
+  // Only the bottom chrome follows the collapse (through [_navAnim]); the
+  // tab content is not rebuilt while scrolling.
+  void _onNavCollapseChanged() {
+    final collapsed = _navCollapse.isCollapsed;
+    _navAnim.animateTo(
+      collapsed ? 1 : 0,
+      duration: Duration(milliseconds: collapsed ? 190 : 230),
+      curve: Curves.fastOutSlowIn,
+    );
+  }
 
   void _onPlayerExpandedChanged() {
     if (AppNavigator.playerExpanded.value) {
@@ -54,8 +88,11 @@ class _MainShellState extends State<MainShell>
   @override
   void dispose() {
     AppNavigator.playerExpanded.removeListener(_onPlayerExpandedChanged);
-    AppNavigator.currentTab.removeListener(_rebuild);
+    AppNavigator.currentTab.removeListener(_onTabChanged);
+    _navCollapse.removeListener(_onNavCollapseChanged);
+    _navCollapse.dispose();
     _playerAnim.dispose();
+    _navAnim.dispose();
     super.dispose();
   }
 
@@ -63,6 +100,7 @@ class _MainShellState extends State<MainShell>
     if (AppNavigator.currentTab.value == i) {
       AppNavigator.popToRoot();
     } else {
+      FocusManager.instance.primaryFocus?.unfocus();
       AppNavigator.currentTab.value = i;
     }
   }
@@ -81,8 +119,9 @@ class _MainShellState extends State<MainShell>
           AppNavigator.closePlayer();
           return;
         }
-        final nav = AppNavigator.tabKeys[tab].currentState;
-        if (nav != null && nav.canPop()) nav.pop();
+        // maybePop so a tab's root screen can take the back press itself
+        // (the search page closing its suggestions or results).
+        AppNavigator.tabKeys[tab].currentState?.maybePop();
       },
       child: Scaffold(
         extendBody: true,
@@ -105,26 +144,29 @@ class _MainShellState extends State<MainShell>
                     viewPadding: MediaQuery.viewPaddingOf(context)
                         .copyWith(bottom: reserved),
                   ),
-                  child: IndexedStack(
-                    index: tab,
-                    children: [
-                      _TabNavigator(
-                        navKey: AppNavigator.tabKeys[0],
-                        child: const HomeScreen(),
-                      ),
-                      _TabNavigator(
-                        navKey: AppNavigator.tabKeys[1],
-                        child: const ExploreScreen(),
-                      ),
-                      _TabNavigator(
-                        navKey: AppNavigator.tabKeys[2],
-                        child: const LibraryScreen(),
-                      ),
-                      _TabNavigator(
-                        navKey: AppNavigator.tabKeys[3],
-                        child: const SearchScreen(),
-                      ),
-                    ],
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _navCollapse.handleNotification,
+                    child: IndexedStack(
+                      index: tab,
+                      children: [
+                        _TabNavigator(
+                          navKey: AppNavigator.tabKeys[0],
+                          child: const HomeScreen(),
+                        ),
+                        _TabNavigator(
+                          navKey: AppNavigator.tabKeys[1],
+                          child: const ExploreScreen(),
+                        ),
+                        _TabNavigator(
+                          navKey: AppNavigator.tabKeys[2],
+                          child: const LibraryScreen(),
+                        ),
+                        _TabNavigator(
+                          navKey: AppNavigator.tabKeys[3],
+                          child: const SearchScreen(),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 // Bottom chrome: mini player + nav bar.
@@ -142,26 +184,19 @@ class _MainShellState extends State<MainShell>
                       ),
                     ),
                     child: Padding(
-                      padding: EdgeInsets.only(bottom: bottomInset + 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (hasPlayer)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                              child: MiniPlayer(
-                                height: miniPlayerHeight,
-                                onTap: AppNavigator.openPlayer,
-                                onDragUp: AppNavigator.openPlayer,
-                              ),
-                            ),
-                          FloatingNavBar(
-                            currentIndex: tab,
-                            searchSelected: tab == 3,
-                            onTap: _onTab,
-                            onSearch: () => _onTab(3),
+                      padding: EdgeInsets.fromLTRB(16, 0, 16, bottomInset + 12),
+                      child: Center(
+                        heightFactor: 1,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: _maxChromeWidth,
                           ),
-                        ],
+                          child: AnimatedBuilder(
+                            animation: _navAnim,
+                            builder: (context, _) =>
+                                _bottomChrome(tab, hasPlayer, _navAnim.value),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -209,6 +244,51 @@ class _MainShellState extends State<MainShell>
             );
           },
         ),
+      ),
+    );
+  }
+
+  /// Mini player + nav bar. [t] runs from 0 (mini player above the full nav
+  /// bar) to 1 (nav bar collapsed to a circle, mini player beside it).
+  Widget _bottomChrome(int tab, bool hasPlayer, double t) {
+    final collapsed = _navCollapse.isCollapsed;
+    final stackedHeight = miniPlayerHeight + _chromeGap + navBarHeight;
+    final height = hasPlayer
+        ? stackedHeight + (navBarHeight - stackedHeight) * t
+        : navBarHeight;
+    return SizedBox(
+      height: height,
+      child: Stack(
+        children: [
+          if (hasPlayer)
+            Positioned(
+              top: 0,
+              left: (navBarHeight + _chromeGap) * t,
+              right: 0,
+              height: miniPlayerHeight,
+              child: MiniPlayer(
+                height: miniPlayerHeight,
+                onTap: AppNavigator.openPlayer,
+                onDragUp: AppNavigator.openPlayer,
+              ),
+            ),
+          // Drawn after the mini player so the collapsed pill sits on top
+          // and gets its taps.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: navBarHeight,
+            child: FloatingNavBar(
+              currentIndex: tab,
+              searchSelected: tab == 3,
+              onTap: _onTab,
+              onSearch: () => _onTab(3),
+              collapseProgress: t,
+              onExpand: collapsed ? _navCollapse.expand : null,
+            ),
+          ),
+        ],
       ),
     );
   }

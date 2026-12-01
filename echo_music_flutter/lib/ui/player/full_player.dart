@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -10,6 +12,7 @@ import '../../data/download_manager.dart';
 import '../../data/settings.dart';
 import '../../playback/media_metadata.dart';
 import '../../playback/player_controller.dart';
+import '../../playback/seek_button_target.dart';
 import '../../stream/stream_resolver.dart';
 import '../components/menus.dart';
 import '../components/thumbnail.dart';
@@ -129,6 +132,12 @@ class _FullPlayerState extends State<FullPlayer> {
                       },
                     ),
                     const SizedBox(height: 8),
+                    ListenableBuilder(
+                      listenable: settings,
+                      builder: (context, _) => settings.showSeekButtons
+                          ? _SeekButtons(onBg: onBg)
+                          : const SizedBox.shrink(),
+                    ),
                     _Controls(onBg: onBg),
                     const SizedBox(height: 8),
                     _BottomRow(
@@ -303,7 +312,9 @@ class _Artwork extends StatelessWidget {
                         width: size,
                         height: size,
                         radius: 20,
-                        resize: 1080,
+                        // 1200 px asks YouTube for maxresdefault (see
+                        // ytimgResize), as the Android player cover does.
+                        resize: 1200,
                       ),
                     ),
                   if (loading)
@@ -519,6 +530,121 @@ class _Seekbar extends StatelessWidget {
   }
 }
 
+/// Optional ±10 s buttons (port of `SeekButtons.kt`, setting
+/// "Show 10-second seek buttons").
+class _SeekButtons extends StatelessWidget {
+  final Color onBg;
+  const _SeekButtons({required this.onBg});
+
+  @override
+  Widget build(BuildContext context) {
+    final handler = player.handler;
+    return ValueListenableBuilder<Duration?>(
+      valueListenable: handler.effectiveDuration,
+      builder: (context, duration, _) {
+        final enabled = duration != null && duration > Duration.zero;
+        void seekBy(int offsetMs) {
+          final target = seekButtonTarget(
+            handler.player.position.inMilliseconds,
+            handler.effectiveDuration.value?.inMilliseconds ?? -1,
+            offsetMs,
+          );
+          handler.seek(Duration(milliseconds: target));
+        }
+
+        Widget button(String label, String semantics, int offsetMs) =>
+            Semantics(
+              label: semantics,
+              button: true,
+              excludeSemantics: true,
+              child: TextButton(
+                onPressed: enabled ? () => seekBy(offsetMs) : null,
+                style: TextButton.styleFrom(
+                  foregroundColor: onBg,
+                  disabledForegroundColor: onBg.withValues(alpha: 0.38),
+                  minimumSize: const Size(64, 48),
+                ),
+                child: Text(label),
+              ),
+            );
+
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            button('\u221210 s', 'Rewind 10 seconds', -10000),
+            button('+10 s', 'Forward 10 seconds', 10000),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Previous button: a tap restarts the song or goes back (by position), and
+/// holding it for a second skips straight to the previous track (port of
+/// #792's long press on the back button).
+class _PreviousButton extends StatefulWidget {
+  final Color onBg;
+  const _PreviousButton({required this.onBg});
+
+  @override
+  State<_PreviousButton> createState() => _PreviousButtonState();
+}
+
+class _PreviousButtonState extends State<_PreviousButton> {
+  static const _holdDuration = Duration(seconds: 1);
+  Timer? _hold;
+  Offset? _downAt;
+  bool _longPressFired = false;
+
+  @override
+  void dispose() {
+    _hold?.cancel();
+    super.dispose();
+  }
+
+  void _onDown(PointerDownEvent e) {
+    _longPressFired = false;
+    _downAt = e.position;
+    _hold?.cancel();
+    _hold = Timer(_holdDuration, () {
+      _longPressFired = true;
+      player.handler.skipToPreviousItem();
+    });
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    final start = _downAt;
+    if (start != null && (e.position - start).distance > kTouchSlop) {
+      _hold?.cancel();
+    }
+  }
+
+  void _onEnd(PointerEvent _) => _hold?.cancel();
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: _onDown,
+      onPointerMove: _onMove,
+      onPointerUp: _onEnd,
+      onPointerCancel: _onEnd,
+      child: IconButton(
+        onPressed: () {
+          if (_longPressFired) {
+            // The hold already skipped; this is the same press releasing.
+            _longPressFired = false;
+            return;
+          }
+          player.handler.skipToPrevious();
+        },
+        iconSize: 44,
+        icon: Icon(Icons.skip_previous_rounded, color: widget.onBg),
+      ),
+    );
+  }
+}
+
 class _Controls extends StatelessWidget {
   final Color onBg;
   const _Controls({required this.onBg});
@@ -541,11 +667,7 @@ class _Controls extends StatelessWidget {
               ),
             ),
           ),
-          IconButton(
-            onPressed: handler.skipToPrevious,
-            iconSize: 44,
-            icon: Icon(Icons.skip_previous_rounded, color: onBg),
-          ),
+          _PreviousButton(onBg: onBg),
           StreamBuilder<PlayerState>(
             stream: handler.player.playerStateStream,
             initialData: handler.player.playerState,
@@ -651,6 +773,14 @@ class _BottomRow extends StatelessWidget {
                               fontSize: 12,
                             ),
                           ),
+                        ),
+                        TextButton(
+                          onPressed: handler.retry,
+                          style: TextButton.styleFrom(
+                            foregroundColor: onBg,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: const Text('Retry'),
                         ),
                       ],
                     ),

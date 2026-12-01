@@ -24,6 +24,9 @@ class AppNavigator {
   static final playerExpanded = ValueNotifier<bool>(false);
   static final queueRequested = ValueNotifier<int>(0);
 
+  /// Bumped to make the search tab open its search bar with the keyboard up.
+  static final searchFocusRequested = ValueNotifier<int>(0);
+
   static NavigatorState get _nav =>
       tabKeys[currentTab.value].currentState ?? rootKey.currentState!;
 
@@ -84,6 +87,15 @@ class AppNavigator {
   static void openHistory() => push(const HistoryScreen());
   static void openSearch({String? query}) =>
       push(SearchScreen(initialQuery: query));
+
+  /// Switch to the search tab, back on its root page, ready to type.
+  static void focusSearch() {
+    playerExpanded.value = false;
+    currentTab.value = 3;
+    popToRoot();
+    searchFocusRequested.value++;
+  }
+
   static void openSettings() => pushRoot(const SettingsScreen());
   static void openLogin() =>
       pushRoot(const LoginScreen(), fullscreenDialog: true);

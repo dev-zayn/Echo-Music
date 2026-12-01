@@ -14,12 +14,16 @@ class QueueStatus {
     this.position = Duration.zero,
   });
 
-  /// Re-point [mediaItemIndex] after filtering (port of `withFilteredItems`).
+  /// Drop the items [keep] rejects and re-point [mediaItemIndex] (port of
+  /// `filterExplicit` / `filterVideoSongs` + `withFilteredItems`). The
+  /// selected track always survives, like upstream's `keepMediaId`: tapping
+  /// an explicit or video song with those filters on must still play it.
   QueueStatus filtered(bool Function(MediaMetadata) keep) {
     final current = mediaItemIndex >= 0 && mediaItemIndex < items.length
         ? items[mediaItemIndex]
         : null;
-    final newItems = items.where(keep).toList();
+    final keepId = current?.id;
+    final newItems = items.where((m) => m.id == keepId || keep(m)).toList();
     var newIndex = -1;
     if (current != null) {
       final occurrence =

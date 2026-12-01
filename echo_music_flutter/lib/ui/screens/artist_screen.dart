@@ -135,31 +135,45 @@ class _ArtistScreenState extends State<ArtistScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Row(
+                child: Column(
                   children: [
+                    // Subscribe stands alone, as a full pill, above the
+                    // play controls.
+                    _SubscribeButton(artist: page.artist),
                     if (page.artist.shuffleEndpoint != null ||
-                        page.artist.playEndpoint != null)
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: () =>
-                              player.playArtist(page.artist, shuffle: true),
-                          icon: const Icon(Icons.shuffle_rounded),
-                          label: const Text('Shuffle'),
-                        ),
-                      ),
-                    if (page.artist.radioEndpoint != null) ...[
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () =>
-                              player.playArtist(page.artist, radio: true),
-                          icon: const Icon(Icons.radio_rounded),
-                          label: const Text('Radio'),
-                        ),
+                        page.artist.playEndpoint != null ||
+                        page.artist.radioEndpoint != null) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          if (page.artist.shuffleEndpoint != null ||
+                              page.artist.playEndpoint != null)
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: () => player.playArtist(
+                                  page.artist,
+                                  shuffle: true,
+                                ),
+                                icon: const Icon(Icons.shuffle_rounded),
+                                label: const Text('Shuffle'),
+                              ),
+                            ),
+                          if ((page.artist.shuffleEndpoint != null ||
+                                  page.artist.playEndpoint != null) &&
+                              page.artist.radioEndpoint != null)
+                            const SizedBox(width: 12),
+                          if (page.artist.radioEndpoint != null)
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () =>
+                                    player.playArtist(page.artist, radio: true),
+                                icon: const Icon(Icons.radio_rounded),
+                                label: const Text('Radio'),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
-                    const SizedBox(width: 12),
-                    _SubscribeButton(artist: page.artist),
                   ],
                 ),
               ),
@@ -258,22 +272,37 @@ class _SubscribeButton extends StatelessWidget {
       query: () => db.artist(artist.id),
       builder: (context, data) {
         final sub = data?.bookmarkedAt != null;
-        return RoundIconButton(
-          icon: sub ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
-          filled: sub,
-          onPressed: () async {
-            await db.toggleArtistBookmark(artist);
-            if (Settings.instance.isLoggedIn &&
-                Settings.instance.ytmSync &&
-                artist.channelId != null) {
-              try {
-                await YouTube.instance.subscribeChannel(
-                  artist.channelId!,
-                  !sub,
-                );
-              } catch (_) {}
-            }
-          },
+        final scheme = Theme.of(context).colorScheme;
+        return SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              shape: const StadiumBorder(),
+              backgroundColor: sub
+                  ? scheme.primary
+                  : scheme.surfaceContainerHigh,
+              foregroundColor: sub ? scheme.onPrimary : scheme.onSurface,
+            ),
+            icon: Icon(
+              sub ? Icons.how_to_reg_rounded : Icons.person_add_alt_1_rounded,
+              size: 20,
+            ),
+            label: Text(sub ? 'Subscribed' : 'Subscribe'),
+            onPressed: () async {
+              await db.toggleArtistBookmark(artist);
+              if (Settings.instance.isLoggedIn &&
+                  Settings.instance.ytmSync &&
+                  artist.channelId != null) {
+                try {
+                  await YouTube.instance.subscribeChannel(
+                    artist.channelId!,
+                    !sub,
+                  );
+                } catch (_) {}
+              }
+            },
+          ),
         );
       },
     );

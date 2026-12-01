@@ -3,12 +3,15 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../../playback/audio_handler.dart';
 import '../../playback/media_metadata.dart';
 import '../../playback/player_controller.dart';
 import '../components/thumbnail.dart';
 import '../shell/floating_nav_bar.dart';
 
-/// Floating glass mini player docked above the nav bar.
+/// Floating glass mini player docked above the nav bar, or beside it when
+/// the nav bar has collapsed on scroll (port of `MiniPlayer` /
+/// `isInlineWithNav`).
 class MiniPlayer extends StatelessWidget {
   final double height;
   final VoidCallback onTap;
@@ -20,10 +23,27 @@ class MiniPlayer extends StatelessWidget {
     required this.onDragUp,
   });
 
+  /// Below this width (the mini player beside the collapsed nav bar on a
+  /// phone) the previous-track button is left out so the title keeps room;
+  /// a swipe right still goes back.
+  static const double compactWidth = 320;
+
   @override
   Widget build(BuildContext context) {
     final handler = player.handler;
     final scheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _build(context, handler, scheme, constraints.maxWidth < compactWidth),
+    );
+  }
+
+  Widget _build(
+    BuildContext context,
+    EchoAudioHandler handler,
+    ColorScheme scheme,
+    bool compact,
+  ) {
     return GestureDetector(
       onTap: onTap,
       onVerticalDragEnd: (d) {
@@ -112,11 +132,12 @@ class MiniPlayer extends StatelessWidget {
                             ],
                           ),
                         ),
-                        IconButton(
-                          onPressed: handler.skipToPrevious,
-                          icon: const Icon(Icons.skip_previous_rounded),
-                          visualDensity: VisualDensity.compact,
-                        ),
+                        if (!compact)
+                          IconButton(
+                            onPressed: handler.skipToPrevious,
+                            icon: const Icon(Icons.skip_previous_rounded),
+                            visualDensity: VisualDensity.compact,
+                          ),
                         _PlayPauseButton(handler: handler),
                         IconButton(
                           onPressed: handler.skipToNext,

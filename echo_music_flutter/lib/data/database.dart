@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -350,6 +351,15 @@ class AppDatabase {
     return _db!;
   }
 
+  /// Points the singleton at [database] (e.g. an in-memory
+  /// `sqflite_common_ffi` one) after creating the schema in it.
+  @visibleForTesting
+  Future<void> attachForTesting(Database database) async {
+    await database.execute('PRAGMA foreign_keys = ON');
+    await _onCreate(database, 1);
+    _db = database;
+  }
+
   Future<void> _onCreate(Database d, int version) async {
     await d.execute('''CREATE TABLE song(
       id TEXT PRIMARY KEY, title TEXT NOT NULL, duration INTEGER NOT NULL DEFAULT -1,
@@ -563,8 +573,10 @@ class AppDatabase {
     bool desc = true,
   }) async {
     final d = await db;
+    final dir = desc ? 'DESC' : 'ASC';
+    // rowid breaks likedDate ties deterministically (#849).
     final order = sort == SongSortType.createDate
-        ? 's.likedDate ${desc ? 'DESC' : 'ASC'}'
+        ? 's.likedDate $dir, s.rowid $dir'
         : _orderBy(sort, desc);
     final rows = await d.rawQuery(
       'SELECT s.* FROM song s WHERE s.liked = 1 ORDER BY $order',
@@ -585,8 +597,9 @@ class AppDatabase {
 
   Future<List<Song>> downloadedSongs() async {
     final d = await db;
+    // Newest download first; rowid breaks dateDownload ties (#605).
     final rows = await d.rawQuery(
-      'SELECT s.* FROM song s JOIN download dl ON dl.songId = s.id ORDER BY dl.dateDownload DESC',
+      'SELECT s.* FROM song s JOIN download dl ON dl.songId = s.id ORDER BY dl.dateDownload DESC, dl.rowid DESC',
     );
     return _hydrate(rows.map(SongRow.fromMap).toList());
   }
@@ -607,8 +620,8 @@ class AppDatabase {
     return _hydrate(rows.map(SongRow.fromMap).toList());
   }
 
-  /// Port of `quickPicks`: songs played in the last 30 days ranked by
-  /// recency-weighted play time.
+  /// Port of `quickPicks`: songs played in the last 30 days, a random set of
+  /// them on every call (upstream #559: a fresh set on every refresh).
   Future<List<Song>> quickPicks({int limit = 20}) async {
     final d = await db;
     final since = DateTime.now()
@@ -618,13 +631,14 @@ class AppDatabase {
       '''
       SELECT s.*, SUM(e.playTime) AS pt, MAX(e.timestamp) AS last FROM song s
       JOIN event e ON e.songId = s.id WHERE e.timestamp > ?
-      GROUP BY s.id ORDER BY pt DESC LIMIT ?''',
+      GROUP BY s.id ORDER BY RANDOM() LIMIT ?''',
       [since, limit],
     );
     return _hydrate(rows.map(SongRow.fromMap).toList());
   }
 
-  /// Port of `forgottenFavorites`: heavily played songs not heard recently.
+  /// Port of `forgottenFavorites`: heavily played songs not heard recently,
+  /// a random set of them on every call (upstream #559).
   Future<List<Song>> forgottenFavorites({int limit = 20}) async {
     final d = await db;
     final cutoff = DateTime.now()
@@ -634,9 +648,21 @@ class AppDatabase {
       '''
       SELECT s.*, MAX(e.timestamp) AS last FROM song s JOIN event e ON e.songId = s.id
       GROUP BY s.id HAVING last < ? AND s.totalPlayTime > 300000
-      ORDER BY s.totalPlayTime DESC LIMIT ?''',
+      ORDER BY RANDOM() LIMIT ?''',
       [cutoff, limit],
     );
+    return _hydrate(rows.map(SongRow.fromMap).toList());
+  }
+
+  /// Port of `carouselLibrarySongs`: the songs the user keeps (liked, in the
+  /// library or in a playlist), newest first. Feeds Home's featured carousel.
+  Future<List<Song>> carouselLibrarySongs() async {
+    final d = await db;
+    final rows = await d.rawQuery('''
+      SELECT s.* FROM song s
+      WHERE s.inLibrary IS NOT NULL OR s.liked = 1
+        OR EXISTS (SELECT 1 FROM playlist_song_map m WHERE m.songId = s.id)
+      ORDER BY s.rowid DESC''');
     return _hydrate(rows.map(SongRow.fromMap).toList());
   }
 
@@ -1232,20 +1258,39 @@ class AppDatabase {
     final rows = await d.rawQuery(
       '''
       SELECT s.*, m.id AS mapId, m.setVideoId AS mapSetVideoId FROM playlist_song_map m
-      JOIN song s ON s.id = m.songId WHERE m.playlistId = ? ORDER BY m.position''',
+      JOIN song s ON s.id = m.songId WHERE m.playlistId = ? ORDER BY m.position, m.id''',
       [playlistId],
     );
     return _hydrate(rows.map(SongRow.fromMap).toList());
   }
 
+  /// Map rows by position; the row id breaks position ties (#788).
   Future<List<Map<String, Object?>>> playlistSongMaps(String playlistId) async {
     final d = await db;
     return d.query(
       'playlist_song_map',
       where: 'playlistId = ?',
       whereArgs: [playlistId],
-      orderBy: 'position',
+      orderBy: 'position, id',
     );
+  }
+
+  /// The subset of [songIds] already in the playlist (port of
+  /// `playlistDuplicates`).
+  Future<Set<String>> playlistDuplicates(
+    String playlistId,
+    List<String> songIds,
+  ) async {
+    if (songIds.isEmpty) return const {};
+    final d = await db;
+    final rows = await d.query(
+      'playlist_song_map',
+      columns: ['songId'],
+      where:
+          'playlistId = ? AND songId IN (${List.filled(songIds.length, '?').join(',')})',
+      whereArgs: [playlistId, ...songIds],
+    );
+    return rows.map((r) => r['songId'] as String).toSet();
   }
 
   Future<void> addToPlaylist(
@@ -1258,6 +1303,8 @@ class AppDatabase {
       await insertSong(m);
     }
     await d.transaction((txn) async {
+      // Append after MAX(position), read inside the transaction rather than
+      // from a song count, so gaps never cause a position collision (#861).
       var pos =
           Sqflite.firstIntValue(
             await txn.rawQuery(
@@ -1293,15 +1340,52 @@ class AppDatabase {
     _notify();
   }
 
-  Future<void> removeFromPlaylist(String playlistId, String songId) async {
+  Future<List<Map<String, Object?>>> removeFromPlaylist(
+    String playlistId,
+    String songId,
+  ) => removeSongsFromPlaylist(playlistId, {songId});
+
+  /// Deletes every entry of [songIds] from the playlist and shifts the
+  /// following songs up, in one transaction. Returns the removed map rows so
+  /// callers can mirror the removal on YouTube Music by `setVideoId`.
+  Future<List<Map<String, Object?>>> removeSongsFromPlaylist(
+    String playlistId,
+    Set<String> songIds,
+  ) async {
+    if (songIds.isEmpty) return const [];
     final d = await db;
-    await d.delete(
-      'playlist_song_map',
-      where: 'playlistId = ? AND songId = ?',
-      whereArgs: [playlistId, songId],
-    );
-    await _renumber(playlistId);
+    final removed = <Map<String, Object?>>[];
+    await d.transaction((txn) async {
+      final maps = await txn.query(
+        'playlist_song_map',
+        where: 'playlistId = ?',
+        whereArgs: [playlistId],
+        orderBy: 'position, id',
+      );
+      var pos = 0;
+      for (final m in maps) {
+        if (songIds.contains(m['songId'])) {
+          removed.add(m);
+          await txn.delete(
+            'playlist_song_map',
+            where: 'id = ?',
+            whereArgs: [m['id']],
+          );
+        } else {
+          if (m['position'] != pos) {
+            await txn.update(
+              'playlist_song_map',
+              {'position': pos},
+              where: 'id = ?',
+              whereArgs: [m['id']],
+            );
+          }
+          pos++;
+        }
+      }
+    });
     _notify();
+    return removed;
   }
 
   Future<void> movePlaylistSong(String playlistId, int from, int to) async {
@@ -1310,7 +1394,7 @@ class AppDatabase {
       'playlist_song_map',
       where: 'playlistId = ?',
       whereArgs: [playlistId],
-      orderBy: 'position',
+      orderBy: 'position, id',
     );
     if (from < 0 || from >= maps.length || to < 0 || to >= maps.length) return;
     final list = maps.toList();
@@ -1362,26 +1446,6 @@ class AppDatabase {
       );
     });
     _notify();
-  }
-
-  Future<void> _renumber(String playlistId) async {
-    final d = await db;
-    final maps = await d.query(
-      'playlist_song_map',
-      where: 'playlistId = ?',
-      whereArgs: [playlistId],
-      orderBy: 'position',
-    );
-    await d.transaction((txn) async {
-      for (var i = 0; i < maps.length; i++) {
-        await txn.update(
-          'playlist_song_map',
-          {'position': i},
-          where: 'id = ?',
-          whereArgs: [maps[i]['id']],
-        );
-      }
-    });
   }
 
   // ---------------------------------------------------------------------
@@ -1446,28 +1510,66 @@ class AppDatabase {
     _notify();
   }
 
+  /// Records a finished download atomically: the download row and
+  /// `song.dateDownload` change together. A song row is created from [title]
+  /// when it is missing (port of the fallback `SongEntity` in `DownloadUtil`).
   Future<void> putDownload(
     String songId,
     String path,
     String? mimeType,
-    int bytes,
-  ) async {
+    int bytes, {
+    String? title,
+  }) async {
     final d = await db;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    await d.insert('download', {
-      'songId': songId,
-      'path': path,
-      'mimeType': mimeType,
-      'bytes': bytes,
-      'dateDownload': now,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-    await d.update(
-      'song',
-      {'dateDownload': now},
-      where: 'id = ?',
-      whereArgs: [songId],
-    );
+    final now = DateTime.now();
+    final ms = now.millisecondsSinceEpoch;
+    await d.transaction((txn) async {
+      await txn.insert(
+        'song',
+        SongRow(
+          id: songId,
+          title: title?.trim().isNotEmpty == true ? title! : 'Unknown',
+          date: now,
+        ).toMap(),
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      await txn.insert('download', {
+        'songId': songId,
+        'path': path,
+        'mimeType': mimeType,
+        'bytes': bytes,
+        'dateDownload': ms,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.update(
+        'song',
+        {'dateDownload': ms},
+        where: 'id = ?',
+        whereArgs: [songId],
+      );
+    });
     _notify();
+  }
+
+  /// Makes `song.dateDownload` agree with the download table, which is the
+  /// source of truth (port of the start-up reconcile in `DownloadUtil`).
+  Future<void> reconcileDownloads() async {
+    final d = await db;
+    final changed = await d.transaction((txn) async {
+      final set = await txn.rawUpdate(
+        '''
+        UPDATE song SET dateDownload =
+          (SELECT dl.dateDownload FROM download dl WHERE dl.songId = song.id)
+        WHERE EXISTS (SELECT 1 FROM download dl WHERE dl.songId = song.id
+          AND (song.dateDownload IS NULL OR song.dateDownload != dl.dateDownload))''',
+      );
+      final cleared = await txn.rawUpdate(
+        '''
+        UPDATE song SET dateDownload = NULL
+        WHERE dateDownload IS NOT NULL AND id NOT IN (SELECT songId FROM download)''',
+      );
+      return set + cleared;
+    });
+    if (changed > 0) _notify();
   }
 
   Future<String?> downloadPath(String songId) async {
@@ -1498,13 +1600,15 @@ class AppDatabase {
 
   Future<void> removeDownload(String songId) async {
     final d = await db;
-    await d.delete('download', where: 'songId = ?', whereArgs: [songId]);
-    await d.update(
-      'song',
-      {'dateDownload': null},
-      where: 'id = ?',
-      whereArgs: [songId],
-    );
+    await d.transaction((txn) async {
+      await txn.delete('download', where: 'songId = ?', whereArgs: [songId]);
+      await txn.update(
+        'song',
+        {'dateDownload': null},
+        where: 'id = ?',
+        whereArgs: [songId],
+      );
+    });
     _notify();
   }
 

@@ -15,6 +15,7 @@ import '../innertube/youtube.dart';
 import '../innertube/youtube_client.dart';
 import '../stream/stream_resolver.dart';
 import 'media_metadata.dart';
+import 'playback_error.dart';
 import 'queues.dart';
 
 /// The playback engine — port of the queue / history / radio behaviour of
@@ -41,6 +42,22 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   bool _loadingMore = false;
   int _consecutiveErrors = 0;
   int _loadGeneration = 0;
+
+  /// Generation whose source finished loading; errors reported by the player
+  /// are handled here only for that source (a running load owns the rest).
+  int _loadedGeneration = -1;
+
+  /// Last position of the loaded item, to resume where an error stopped it.
+  Duration _lastPosition = Duration.zero;
+
+  /// Per-song 429/503 attempts: host pacing must not count as a broken song.
+  final _rateLimitAttempts = <String, int>{};
+  Timer? _retryTimer;
+  bool _retryPlayWhenReady = true;
+
+  /// Automatic reloads after mid-playback errors for the current track.
+  int _midPlaybackRecoveries = 0;
+  static const _maxMidPlaybackRecoveries = 3;
 
   final ValueNotifier<List<MediaMetadata>> queueItems = ValueNotifier(const []);
   final ValueNotifier<int> currentIndex = ValueNotifier(-1);
@@ -119,7 +136,8 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
         _onCompleted();
       }
     });
-    _player.positionStream.listen(_trackHistory);
+    _player.positionStream.listen(_onPosition);
+    _player.errorStream.listen(_onPlayerError);
     _player.durationStream.listen((d) {
       _refreshEffectiveDuration();
       final meta = currentMetadata.value;
@@ -290,6 +308,23 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     _publishQueue();
   }
 
+  /// Put [item] back at [index] without changing what plays (the queue's
+  /// "Undo" after a swipe-to-remove).
+  Future<void> insertIntoQueue(int index, MediaMetadata item) async {
+    if (_items.isEmpty) {
+      _items.add(item);
+      _index = 0;
+      _publishQueue();
+      await _loadCurrent(playWhenReady: false);
+      return;
+    }
+    final at = index.clamp(0, _items.length);
+    _items.insert(at, item);
+    if (at <= _index) _index++;
+    _publishQueue();
+    if (at == _index + 1) _preResolveNext();
+  }
+
   Future<void> removeFromQueue(int index) async {
     if (index < 0 || index >= _items.length) return;
     if (index == _index) {
@@ -328,6 +363,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> clearQueue() async {
+    _retryTimer?.cancel();
     _items.clear();
     _index = -1;
     _queue = null;
@@ -367,10 +403,16 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> play() async {
+    _retryPlayWhenReady = true;
     if (_player.processingState == ProcessingState.idle &&
         _index >= 0 &&
         _index < _items.length) {
-      await _loadCurrent(playWhenReady: true);
+      // Idle after an error or a stop: reload where playback stopped.
+      await _loadCurrent(
+        playWhenReady: true,
+        initialPosition: _lastPosition,
+        resume: true,
+      );
       return;
     }
     if (_player.processingState == ProcessingState.completed) {
@@ -386,10 +428,15 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    // A pending retry must not start playback the user just paused.
+    _retryPlayWhenReady = false;
+    return _player.pause();
+  }
 
   @override
   Future<void> stop() async {
+    _retryTimer?.cancel();
     await _player.stop();
     await _flushHistory();
     await super.stop();
@@ -436,6 +483,39 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     _index--;
     _publishQueue();
     await _loadCurrent(playWhenReady: true);
+  }
+
+  /// Go straight to the previous queue item whatever the position (long
+  /// press on the previous button; port of
+  /// `PlayerConnection.skipToPreviousItem`). Wraps around only with repeat
+  /// all, like ExoPlayer's `hasPreviousMediaItem`.
+  Future<void> skipToPreviousItem() async {
+    if (_items.isEmpty) return;
+    final int target;
+    if (_index > 0) {
+      target = _index - 1;
+    } else if (_repeat == AudioServiceRepeatMode.all) {
+      target = _items.length - 1;
+    } else {
+      return;
+    }
+    await _flushHistory();
+    _index = target;
+    _publishQueue();
+    await _loadCurrent(playWhenReady: true);
+  }
+
+  /// Retry the current track after an error, from where it stopped (the
+  /// player's Retry button).
+  Future<void> retry() async {
+    if (_index < 0 || _index >= _items.length) return;
+    _consecutiveErrors = 0;
+    _retryPlayWhenReady = true;
+    await _loadCurrent(
+      playWhenReady: true,
+      initialPosition: _lastPosition,
+      resume: true,
+    );
   }
 
   @override
@@ -534,9 +614,14 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
 
+  /// The app was swiped away. Save the queue, and when nothing is playing
+  /// stop so the service and its notification do not linger in the
+  /// background (port of the `onTaskRemoved` fix for #603).
   @override
   Future<void> onTaskRemoved() async {
     await _flushHistory();
+    await _persistQueue();
+    if (!_player.playing) await stop();
     await super.onTaskRemoved();
   }
 
@@ -544,18 +629,26 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   // Loading
   // -------------------------------------------------------------------
 
+  /// Load the current item. [resume] reloads the same track after an error
+  /// (keeps its history and recovery bookkeeping).
   Future<void> _loadCurrent({
     required bool playWhenReady,
     Duration? initialPosition,
+    bool resume = false,
   }) async {
     if (_index < 0 || _index >= _items.length) return;
     final gen = ++_loadGeneration;
+    _retryTimer?.cancel();
     final meta = _items[_index];
     currentMetadata.value = meta;
     mediaItem.add(meta.toMediaItem());
     error.value = null;
     isLoadingItem.value = true;
-    _startHistory(meta);
+    _lastPosition = initialPosition ?? Duration.zero;
+    if (!resume) {
+      _startHistory(meta);
+      _midPlaybackRecoveries = 0;
+    }
     _authoritativeSeconds = meta.duration > 0 ? meta.duration : 0;
     _endGuardFired = false;
     _refreshEffectiveDuration();
@@ -564,12 +657,15 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
       if (meta.isLocal && meta.localPath != null) {
         source = AudioSource.file(meta.localPath!, tag: meta.toMediaItem());
         currentStream.value = null;
+        // No loudness data: don't keep the previous track's gain.
+        _applyNormalization(null);
       } else {
         final local = await AppDatabase.instance.downloadPath(meta.id);
         // Stream instead if the downloaded file has gone missing.
         if (local != null && await File(local).exists()) {
           source = AudioSource.file(local, tag: meta.toMediaItem());
           currentStream.value = null;
+          _applyNormalization(null);
         } else {
           debugPrint('[player] resolving ${meta.id}');
           final stream = await StreamResolver.instance.resolve(meta.id);
@@ -606,7 +702,9 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
         '[player] loaded ${meta.id} duration=$duration state=${_player.processingState} gen=$gen/$_loadGeneration',
       );
       if (gen != _loadGeneration) return;
+      _loadedGeneration = gen;
       _consecutiveErrors = 0;
+      _rateLimitAttempts.remove(meta.id);
       isLoadingItem.value = false;
       if (playWhenReady) {
         unawaited(_player.play());
@@ -617,16 +715,43 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     } on PlayerException catch (e) {
       if (gen != _loadGeneration) return;
       debugPrint('PlayerException ${e.code}: ${e.message}');
+      final message = e.message ?? 'Playback error (${e.code})';
+      if (isRateLimitedMessage(message)) {
+        await _handleRateLimited(
+          meta,
+          message,
+          playWhenReady: playWhenReady,
+          position: initialPosition,
+        );
+        return;
+      }
       await _handleLoadError(
         meta,
-        '${e.message}',
+        message,
         playWhenReady,
         refusedCode: e.code,
+        position: initialPosition,
       );
     } catch (e) {
       if (gen != _loadGeneration) return;
       debugPrint('load error: $e');
-      await _handleLoadError(meta, '$e', playWhenReady);
+      // Host pacing (429/503) comes before every other recovery path: it is
+      // neither a broken song nor a bad URL.
+      if (e is StreamRateLimitedException || isRateLimitedMessage('$e')) {
+        await _handleRateLimited(
+          meta,
+          '$e',
+          playWhenReady: playWhenReady,
+          position: initialPosition,
+        );
+        return;
+      }
+      await _handleLoadError(
+        meta,
+        '$e',
+        playWhenReady,
+        position: initialPosition,
+      );
     }
   }
 
@@ -635,6 +760,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     String message,
     bool playWhenReady, {
     int? refusedCode,
+    Duration? position,
   }) async {
     isLoadingItem.value = false;
     _consecutiveErrors++;
@@ -642,15 +768,123 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     if (stream != null && _consecutiveErrors == 1) {
       // Googlevideo refused the minted URL → exclude that client and retry once.
       StreamResolver.instance.onRefused(meta.id, stream.url);
-      await _loadCurrent(playWhenReady: playWhenReady);
+      await _loadCurrent(
+        playWhenReady: playWhenReady,
+        initialPosition: position,
+        resume: true,
+      );
       return;
     }
-    error.value = message;
+    await _failCurrent(message);
+  }
+
+  /// The track counts as failed: show why and, if enabled, move on.
+  Future<void> _failCurrent(String message) async {
+    isLoadingItem.value = false;
+    error.value = describePlaybackError(message);
     if (_settings.autoSkipNextOnError &&
         _consecutiveErrors < 4 &&
         _index + 1 < _items.length) {
       await skipToNext();
     }
+  }
+
+  /// The host answered 429/503: waiting is the fix, because the same URL
+  /// starts working again once the pacing window passes. The song keeps its
+  /// resolved URL and its error budget; only the delay grows (3 s, 6 s,
+  /// 9 s, 12 s) before it finally counts as failed, so a host that keeps
+  /// refusing still ends in a skip (port of `handleRateLimitedError`).
+  Future<void> _handleRateLimited(
+    MediaMetadata meta,
+    String message, {
+    required bool playWhenReady,
+    Duration? position,
+  }) async {
+    final gen = _loadGeneration;
+    final attempts = (_rateLimitAttempts[meta.id] ?? 0) + 1;
+    _rateLimitAttempts[meta.id] = attempts;
+    final wait = rateLimitRetryDelay(attempts);
+    if (_loadedGeneration != gen &&
+        _player.processingState != ProcessingState.idle) {
+      // Only a successful load replaces the source, so the previous track
+      // may still be playing while this one waits: the queue has moved on.
+      await _player.stop();
+      if (gen != _loadGeneration) return;
+    }
+    if (wait == null) {
+      debugPrint(
+        '[player] stream host still pacing ${meta.id} after $attempts attempts, giving up',
+      );
+      _rateLimitAttempts.remove(meta.id);
+      _consecutiveErrors++;
+      await _failCurrent(message);
+      return;
+    }
+    debugPrint(
+      '[player] host paced ${meta.id}: retrying in ${wait.inSeconds}s (attempt $attempts)',
+    );
+    isLoadingItem.value = true;
+    _retryPlayWhenReady = playWhenReady;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(wait, () {
+      if (gen != _loadGeneration ||
+          _index < 0 ||
+          _index >= _items.length ||
+          _items[_index].id != meta.id) {
+        return;
+      }
+      unawaited(
+        _loadCurrent(
+          playWhenReady: _retryPlayWhenReady,
+          initialPosition: position,
+          resume: true,
+        ),
+      );
+    });
+  }
+
+  /// An error after the source loaded (network drop, expired URL, host
+  /// pacing mid-stream). just_audio leaves the player idle, so reload the
+  /// track where it stopped and resume if it was playing: recovery must not
+  /// leave playback paused (port of the `onPlayerError` recovery paths).
+  void _onPlayerError(PlayerException e) {
+    if (_loadedGeneration != _loadGeneration) return;
+    if (_index < 0 || _index >= _items.length) return;
+    final meta = _items[_index];
+    final message = e.message ?? 'Playback error (${e.code})';
+    final position = _lastPosition;
+    final wasPlaying = _player.playing;
+    debugPrint(
+      '[player] playback error on ${meta.id} at $position: ${e.code} $message',
+    );
+    // This source is gone; ignore its follow-up errors until a reload works.
+    _loadedGeneration = -1;
+    if (isRateLimitedMessage(message)) {
+      unawaited(
+        _handleRateLimited(
+          meta,
+          message,
+          playWhenReady: wasPlaying,
+          position: position,
+        ),
+      );
+      return;
+    }
+    if (_midPlaybackRecoveries >= _maxMidPlaybackRecoveries) {
+      _consecutiveErrors++;
+      unawaited(_failCurrent(message));
+      return;
+    }
+    _midPlaybackRecoveries++;
+    // The URL may have expired mid-track: mint a fresh one.
+    StreamResolver.instance.invalidate(meta.id);
+    unawaited(
+      _loadCurrent(
+        playWhenReady: wasPlaying,
+        initialPosition: position,
+        resume: true,
+      ),
+    );
   }
 
   void _applyNormalization(double? loudnessDb) {
@@ -671,15 +905,20 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     }
     final next = _items[_index + 1];
     if (next.isLocal) return;
-    unawaited(
-      StreamResolver.instance
-          .resolve(next.id)
-          .catchError((Object e) {
-            debugPrint('pre-resolve failed: $e');
-            return Future<ResolvedStream>.error(e);
-          })
-          .then((_) {}, onError: (_) {}),
-    );
+    if (StreamResolver.instance.isRateLimitedRecently) {
+      // The host is pacing us: resolving ahead would only extend the window.
+      debugPrint('[player] skipping pre-resolve of ${next.id}: host pacing');
+    } else {
+      unawaited(
+        StreamResolver.instance
+            .resolve(next.id)
+            .catchError((Object e) {
+              debugPrint('pre-resolve failed: $e');
+              return Future<ResolvedStream>.error(e);
+            })
+            .then((_) {}, onError: (_) {}),
+      );
+    }
     if (_items.length - _index <= 5 && _settings.autoLoadMore) {
       unawaited(_loadMore());
     }
@@ -748,6 +987,14 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     _accumulatedPlay = Duration.zero;
     _historyRecorded = false;
     _historyEvent = null;
+  }
+
+  void _onPosition(Duration position) {
+    if (_loadedGeneration == _loadGeneration &&
+        _player.processingState != ProcessingState.idle) {
+      _lastPosition = position;
+    }
+    _trackHistory(position);
   }
 
   void _trackHistory(Duration position) {

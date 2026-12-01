@@ -1,7 +1,52 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 import '../../core/utils.dart';
+
+final _ytimgVariant = RegExp(
+  r'(default|mqdefault|hqdefault|sddefault|maxresdefault|hq720)\.jpg',
+);
+
+/// The i.ytimg.com branch of `String.resize` (YouTubeUtils.kt): a request of
+/// 1200 px or more asks for `maxresdefault` (missing variants are retried
+/// along [ytimgFallbackUrl]'s ladder), anything smaller for `hqdefault`.
+String ytimgResize(String url, int size) {
+  if (!url.contains('i.ytimg.com')) return url;
+  return url.replaceAll(
+    _ytimgVariant,
+    size >= 1200 ? 'maxresdefault.jpg' : 'hqdefault.jpg',
+  );
+}
+
+/// The next variant to try when a YouTube video thumbnail is missing, or null
+/// when [url] is not one (port of `ytimgFallbackUrl`).
+///
+/// The ladder goes through `hq720` before `hqdefault` on purpose: `hq720` is
+/// 1280x720, the same 16:9 frame as `maxresdefault`, while `hqdefault` is
+/// 480x360 with the picture letterboxed inside a 4:3 canvas.
+String? ytimgFallbackUrl(String url) {
+  if (!url.contains('ytimg.com')) return null;
+  final q = url.indexOf('?');
+  final path = q >= 0 ? url.substring(0, q) : url;
+  final String next;
+  if (path.endsWith('/maxresdefault.jpg') || path.endsWith('/sddefault.jpg')) {
+    next = 'hq720.jpg';
+  } else if (path.endsWith('/hq720.jpg')) {
+    next = 'hqdefault.jpg';
+  } else {
+    return null;
+  }
+  return '${path.substring(0, path.lastIndexOf('/'))}/$next';
+}
+
+/// maxresdefault -> hq720 -> hqdefault.
+const ytimgMaxFallbackSteps = 2;
+
+/// Only a missing variant (404) is fixed by another URL; a network error or a
+/// timeout would just fail a second time.
+bool isImageNotFound(Object? error) =>
+    error is HttpExceptionWithStatus && error.statusCode == 404;
 
 /// Network image with YouTube thumbnail resizing and a neutral placeholder.
 class EchoImage extends StatelessWidget {
@@ -41,18 +86,36 @@ class EchoImage extends StatelessWidget {
     if (u == null || u.isEmpty) {
       child = placeholder;
     } else {
-      child = CachedNetworkImage(
-        imageUrl: resizeThumbnail(u, resize),
-        width: width,
-        height: height,
-        fit: fit,
-        fadeInDuration: const Duration(milliseconds: 200),
-        placeholder: (_, _) => placeholder,
-        errorWidget: (_, _, _) => placeholder,
+      child = _network(
+        ytimgResize(resizeThumbnail(u, resize), resize),
+        0,
+        placeholder,
       );
     }
     if (circle) return ClipOval(child: child);
     return ClipRRect(borderRadius: BorderRadius.circular(radius), child: child);
+  }
+
+  /// Like the Android `YouTubeThumbnailFallbackInterceptor`: a 404 on a
+  /// YouTube variant walks the [ytimgFallbackUrl] ladder. Each variant is
+  /// cached under its own URL.
+  Widget _network(String url, int step, Widget placeholder) {
+    return CachedNetworkImage(
+      imageUrl: url,
+      width: width,
+      height: height,
+      fit: fit,
+      fadeInDuration: const Duration(milliseconds: 200),
+      placeholder: (_, _) => placeholder,
+      errorWidget: (_, _, error) {
+        final next = step < ytimgMaxFallbackSteps && isImageNotFound(error)
+            ? ytimgFallbackUrl(url)
+            : null;
+        return next == null
+            ? placeholder
+            : _network(next, step + 1, placeholder);
+      },
+    );
   }
 }
 

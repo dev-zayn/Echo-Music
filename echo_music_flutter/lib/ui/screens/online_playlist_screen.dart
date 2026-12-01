@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../core/utils.dart';
 import '../../data/database.dart';
-import '../../data/download_manager.dart';
 import '../../data/settings.dart';
 import '../../innertube/models/yt_item.dart';
 import '../../innertube/pages/pages.dart';
 import '../../innertube/youtube.dart';
 import '../../playback/media_metadata.dart';
 import '../../playback/player_controller.dart';
+import '../components/collection_download_button.dart';
 import '../components/common.dart';
 import '../components/items.dart';
 import '../components/menus.dart';
@@ -191,24 +191,14 @@ class _OnlinePlaylistScreenState extends State<OnlinePlaylistScreen> {
                                 children: [
                                   _SaveButton(playlist: playlist),
                                   const SizedBox(width: 4),
-                                  RoundIconButton(
-                                    icon: Icons.download_rounded,
-                                    size: 40,
-                                    onPressed: () async {
-                                      final all = await YouTube.instance
-                                          .playlistCompleted(playlist.id);
-                                      DownloadManager.instance.downloadAll(
-                                        all.songs
+                                  CollectionDownloadButton(
+                                    songIds: [for (final s in songs) s.id],
+                                    songs: () async =>
+                                        (await YouTube.instance
+                                                .playlistCompleted(playlist.id))
+                                            .songs
                                             .map(MediaMetadata.fromSongItem)
                                             .toList(),
-                                      );
-                                      if (context.mounted) {
-                                        showSnack(
-                                          context,
-                                          'Downloading ${all.songs.length} songs',
-                                        );
-                                      }
-                                    },
                                   ),
                                   const SizedBox(width: 4),
                                   RoundIconButton(

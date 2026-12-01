@@ -1,5 +1,7 @@
+import 'api_text.dart';
 import 'json_utils.dart';
 import 'models/yt_item.dart';
+import 'pages/pages.dart';
 
 /// Wrapper over a `musicResponsiveListItemRenderer` JSON map.
 /// Port of `MusicResponsiveListItemRenderer.kt` computed properties.
@@ -51,7 +53,7 @@ class ListItemRenderer {
     return firstRunText(jm(r, ['text']));
   }
 
-  String? get title => flexRuns(0)?.firstOrNull?.text;
+  String? get title => ApiText.cleanOrNull(flexRuns(0)?.firstOrNull?.text);
   List<Run>? get secondaryRuns => flexRuns(1);
 
   String? get thumbnail => rendererThumbnail(jm(j, ['thumbnail']));
@@ -162,7 +164,10 @@ class TwoRowItemRenderer {
 
   List<Run>? get titleRuns => runs(jm(j, ['title']));
   List<Run>? get subtitleRuns => runs(jm(j, ['subtitle']));
-  String? get title => titleRuns?.firstOrNull?.text;
+  String? get title => ApiText.cleanOrNull(titleRuns?.firstOrNull?.text);
+
+  /// An artist card names the artist in its last title run.
+  String? get lastTitle => ApiText.cleanOrNull(titleRuns?.lastOrNull?.text);
 
   String? get thumbnail => rendererThumbnail(jm(j, ['thumbnailRenderer']));
 
@@ -204,6 +209,16 @@ class TwoRowItemRenderer {
       js(navigationEndpoint, ['browseEndpoint', 'browseId']);
 
   bool get explicit => hasExplicitBadge(jml(j, ['subtitleBadges']));
+
+  /// A live stream: a video card with a badge under its title that is not an
+  /// inline one (the explicit badge is). Podcast cards carry badges of their
+  /// own, so they do not count.
+  bool get isLiveStream =>
+      watchVideoId != null &&
+      musicVideoType != musicVideoTypePodcastEpisode &&
+      jml(j, [
+        'subtitleBadges',
+      ]).any((b) => jm(b, ['musicInlineBadgeRenderer']) == null);
 
   List<JsonMap> get menuItems => jml(j, ['menu', 'menuRenderer', 'items']);
   WatchEndpoint? menuWatchPlaylistEndpoint(String iconType) =>
@@ -266,7 +281,13 @@ LibraryTokens extractLibraryTokens(List<JsonMap> menuItems) {
 }
 
 List<Artist> _artistsFromRuns(List<Run>? r) =>
-    (r ?? const []).map((e) => Artist(name: e.text, id: e.browseId)).toList();
+    (r ?? const []).map(_artist).toList();
+
+/// An artist from its run, with the display text cleaned ([ApiText]).
+Artist _artist(Run r) => Artist(name: ApiText.clean(r.text), id: r.browseId);
+
+/// An album from a run that links to it.
+Album _album(Run r) => Album(name: ApiText.clean(r.text), id: r.browseId!);
 
 // ---------------------------------------------------------------------------
 // Page-specific converters
@@ -291,14 +312,10 @@ SongItem? songFromListItem(
   Album? album;
   if (albumFromLastColumn) {
     final run = r.lastFlexRuns?.firstOrNull;
-    if (run?.browseId != null) {
-      album = Album(name: run!.text, id: run.browseId!);
-    }
+    if (run?.browseId != null) album = _album(run!);
   } else {
     final run = r.flexRuns(albumColumn)?.firstOrNull;
-    if (run?.browseId != null) {
-      album = Album(name: run!.text, id: run.browseId!);
-    }
+    if (run?.browseId != null) album = _album(run!);
   }
 
   int? duration = parseTime(r.fixedColumnText);
@@ -343,9 +360,7 @@ YTItem? searchItem(ListItemRenderer r) {
       id: id,
       title: title,
       artists: _artistsFromRuns(artistRuns),
-      album: albumRun?.browseId != null
-          ? Album(name: albumRun!.text, id: albumRun.browseId!)
-          : null,
+      album: albumRun?.browseId != null ? _album(albumRun!) : null,
       duration: parseTime(secondary.lastOrNull?.firstOrNull?.text),
       musicVideoType: r.musicVideoType,
       thumbnail: thumb,
@@ -403,9 +418,7 @@ YTItem? searchItem(ListItemRenderer r) {
     return PlaylistItem(
       id: id,
       title: title,
-      author: authorRun != null
-          ? Artist(name: authorRun.text, id: authorRun.browseId)
-          : null,
+      author: authorRun != null ? _artist(authorRun) : null,
       songCountText: r.secondaryRuns?.lastOrNull?.text,
       thumbnail: thumb,
       playEndpoint: r.overlayWatchPlaylistEndpoint,
@@ -416,29 +429,33 @@ YTItem? searchItem(ListItemRenderer r) {
   return null;
 }
 
-/// Port of `SearchSummaryPage.fromMusicResponsiveListItemRenderer`.
+/// Port of `SearchSummaryPage.fromMusicResponsiveListItemRenderer`. Also reads
+/// the list rows of Home shelves ("Quick picks"), as upstream does.
 YTItem? searchSummaryItem(ListItemRenderer r) {
-  final secondary = r.secondaryRuns?.splitBySeparator().clean();
+  final secondaryLine = r.secondaryRuns?.splitBySeparator();
   if (r.isSong) {
+    if (secondaryLine == null) return null;
+    // Artists and album read across the second and third columns: list rows
+    // on Home name the album in the third one.
+    final listRun = [
+      ...secondaryLine,
+      ...?r.flexRuns(2)?.splitBySeparator(),
+    ].clean();
     final id = r.videoId;
     final title = r.title;
     final thumb = r.thumbnail;
-    final artistRuns = secondary?.firstOrNull?.oddElements();
+    final artistRuns = listRun.firstOrNull?.oddElements();
     if (id == null || title == null || thumb == null || artistRuns == null) {
       return null;
     }
-    final albumRun = (secondary != null && secondary.length > 1)
-        ? secondary[1].firstOrNull
-        : null;
+    final albumRun = listRun.length > 1 ? listRun[1].firstOrNull : null;
     final tokens = r.libraryTokens;
     return SongItem(
       id: id,
       title: title,
       artists: _artistsFromRuns(artistRuns),
-      album: albumRun?.browseId != null
-          ? Album(name: albumRun!.text, id: albumRun.browseId!)
-          : null,
-      duration: parseTime(secondary?.lastOrNull?.firstOrNull?.text),
+      album: albumRun?.browseId != null ? _album(albumRun!) : null,
+      duration: parseTime(secondaryLine.lastOrNull?.firstOrNull?.text),
       musicVideoType: r.musicVideoType,
       thumbnail: thumb,
       explicit: r.explicit,
@@ -453,7 +470,7 @@ YTItem? searchSummaryItem(ListItemRenderer r) {
 YTItem? searchCardShelfItem(JsonMap renderer) {
   final onTap = jm(renderer, ['onTap']);
   final subtitle = runs(jm(renderer, ['subtitle']))?.splitBySeparator();
-  final title = firstRunText(jm(renderer, ['title']));
+  final title = ApiText.cleanOrNull(firstRunText(jm(renderer, ['title'])));
   final thumb = rendererThumbnail(jm(renderer, ['thumbnail']));
   final buttons = jml(renderer, ['buttons']);
   final browse = BrowseEndpoint.fromJson(jm(onTap, ['browseEndpoint']));
@@ -482,9 +499,7 @@ YTItem? searchCardShelfItem(JsonMap renderer) {
       id: id,
       title: title,
       artists: _artistsFromRuns(artistRuns),
-      album: albumRun?.browseId != null
-          ? Album(name: albumRun!.text, id: albumRun.browseId!)
-          : null,
+      album: albumRun?.browseId != null ? _album(albumRun!) : null,
       duration: parseTime(subtitle.lastOrNull?.firstOrNull?.text),
       musicVideoType: js(watch, [
         'watchEndpointMusicSupportedConfigs',
@@ -536,12 +551,14 @@ YTItem? searchCardShelfItem(JsonMap renderer) {
   }
   if (browse.isPlaylistEndpoint) {
     final headerTitle =
-        runsText(
-          jm(renderer, [
-            'header',
-            'musicCardShelfHeaderBasicRenderer',
-            'title',
-          ]),
+        ApiText.cleanOrNull(
+          runsText(
+            jm(renderer, [
+              'header',
+              'musicCardShelfHeaderBasicRenderer',
+              'title',
+            ]),
+          ),
         ) ??
         title;
     return PlaylistItem(
@@ -549,7 +566,9 @@ YTItem? searchCardShelfItem(JsonMap renderer) {
       title: headerTitle,
       author: Artist(
         name:
-            runs(jm(renderer, ['subtitle']))?.map((e) => e.text).join(', ') ??
+            runs(jm(renderer, ['subtitle']))
+                ?.map((e) => ApiText.clean(e.text))
+                .join(', ') ??
             '',
         id: null,
       ),
@@ -567,6 +586,8 @@ YTItem? searchSuggestionItem(ListItemRenderer r) => searchSummaryItem(r);
 
 /// Port of `HomePage.Section.fromMusicTwoRowItemRenderer`.
 YTItem? homeTwoRowItem(TwoRowItemRenderer r) {
+  final episode = podcastEpisodeCard(r);
+  if (episode != null) return episode;
   final title = r.title;
   final thumb = r.thumbnail;
   if (title == null || thumb == null) return null;
@@ -581,15 +602,15 @@ YTItem? homeTwoRowItem(TwoRowItemRenderer r) {
               (run.navigationEndpoint != null &&
                   !(run.browseId?.startsWith('MPREb_') ?? false)),
         )
-        .map((run) => Artist(name: run.text, id: run.browseId))
+        .map(_artist)
         .toList();
     if (artists.isEmpty && subtitleRuns.isNotEmpty) {
-      artists = [Artist(name: subtitleRuns.first.text)];
+      artists = [Artist(name: ApiText.clean(subtitleRuns.first.text))];
     }
     Album? album;
     for (final run in subtitleRuns) {
       if (run.browseId?.startsWith('MPREb_') ?? false) {
-        album = Album(name: run.text, id: run.browseId!);
+        album = _album(run);
         break;
       }
     }
@@ -626,9 +647,7 @@ YTItem? homeTwoRowItem(TwoRowItemRenderer r) {
     return PlaylistItem(
       id: id,
       title: title,
-      author: sub != null && sub.isNotEmpty
-          ? Artist(name: sub.first.text, id: sub.first.browseId)
-          : null,
+      author: sub != null && sub.isNotEmpty ? _artist(sub.first) : null,
       songCountText: sub?.lastOrNull?.text,
       thumbnail: thumb,
       playEndpoint: r.overlayWatchPlaylistEndpoint,
@@ -641,13 +660,145 @@ YTItem? homeTwoRowItem(TwoRowItemRenderer r) {
     if (id == null) return null;
     return ArtistItem(
       id: id,
-      title: r.titleRuns?.lastOrNull?.text ?? title,
+      title: r.lastTitle ?? title,
       thumbnail: thumb,
       shuffleEndpoint: r.menuWatchPlaylistEndpoint('MUSIC_SHUFFLE'),
       radioEndpoint: r.menuWatchPlaylistEndpoint('MIX'),
     );
   }
   return null;
+}
+
+/// Browse id prefix of a podcast episode's own page.
+const _episodeBrowsePrefix = 'MPED';
+
+/// Browse id prefix of a podcast show.
+const _showBrowsePrefix = 'MPSP';
+
+/// Port of `PodcastPage.episode(MusicTwoRowItemRenderer)`: an episode card in
+/// a Home shelf ("Listen again"), which opens the episode's page. The port has
+/// no podcast pages: the card is read so the shelf keeps its items, and the
+/// music Home then leaves it out ([YTItemListFilters.filterPodcasts]).
+SongItem? podcastEpisodeCard(TwoRowItemRenderer r) {
+  final browseId = r.browseId;
+  if (browseId == null ||
+      r._pageType != 'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE') {
+    return null;
+  }
+  final playEndpoint = WatchEndpoint.fromJson(
+    jm(r.overlayPlayEndpoint, ['watchEndpoint']),
+  );
+  final videoId =
+      playEndpoint?.videoId ??
+      (browseId.startsWith(_episodeBrowsePrefix)
+          ? browseId.substring(_episodeBrowsePrefix.length)
+          : null);
+  final title = r.title;
+  final thumb = r.thumbnail;
+  if (videoId == null || title == null || thumb == null) return null;
+  // "54 minutes left • show": the show is the part that links to it, or the
+  // last one.
+  final subtitle = r.subtitleRuns ?? const <Run>[];
+  final last = subtitle.lastOrNull;
+  final show =
+      subtitle
+          .where((run) => run.browseId?.startsWith(_showBrowsePrefix) ?? false)
+          .firstOrNull ??
+      (last != null && last.text.trim().isNotEmpty && last.text.trim() != '•'
+          ? last
+          : null);
+  return SongItem(
+    id: videoId,
+    title: title,
+    artists: [if (show != null) _artist(show)],
+    musicVideoType: musicVideoTypePodcastEpisode,
+    thumbnail: thumb,
+    explicit: r.explicit,
+    // The play endpoint keeps its other fields, with the episode's id when it
+    // lacked one.
+    endpoint:
+        playEndpoint?.copyWith(videoId: videoId) ??
+        WatchEndpoint(videoId: videoId),
+  );
+}
+
+/// Port of `PodcastPage.episode(MusicMultiRowListItemRenderer)`: an episode
+/// row in a Home shelf. Read only so the shelf keeps its items (see
+/// [podcastEpisodeCard]).
+SongItem? podcastEpisodeRow(JsonMap renderer) {
+  final endpoint = WatchEndpoint.fromJson(
+    jm(renderer, ['onTap', 'watchEndpoint']),
+  );
+  final id = endpoint?.videoId;
+  final title = ApiText.cleanOrNull(firstRunText(jm(renderer, ['title'])));
+  final thumb = rendererThumbnail(jm(renderer, ['thumbnail']));
+  if (id == null || title == null || thumb == null) return null;
+  final show = runs(jm(renderer, ['secondTitle']))?.firstOrNull;
+  return SongItem(
+    id: id,
+    title: title,
+    artists: [if (show != null) _artist(show)],
+    musicVideoType: musicVideoTypePodcastEpisode,
+    thumbnail: thumb,
+    endpoint: endpoint,
+  );
+}
+
+/// Port of `HomePage.Section.liveOnly`: every card of a shelf (its shuffle
+/// card aside) is a live stream, as in the "Listen together" stations.
+bool isLiveOnlyShelf(List<JsonMap> contents) {
+  final cards = contents
+      .where((c) => jm(c, ['musicShuffleRenderer']) == null)
+      .toList();
+  return cards.isNotEmpty &&
+      cards.every((c) {
+        final card = jm(c, ['musicTwoRowItemRenderer']);
+        return card != null && TwoRowItemRenderer(card).isLiveStream;
+      });
+}
+
+/// Port of `HomePage.Section.fromMusicCarouselShelfRenderer`: a shelf of
+/// cards, episode rows or list rows ("Quick picks", often "Listen again"; list
+/// rows were dropped, and whole sections with them, so they are read as in the
+/// search results).
+HomeSection? homeShelf(JsonMap carousel) {
+  final header = jm(carousel, [
+    'header',
+    'musicCarouselShelfBasicHeaderRenderer',
+  ]);
+  final title = ApiText.cleanOrNull(firstRunText(jm(header, ['title'])));
+  if (title == null) return null;
+  final contents = jml(carousel, ['contents']);
+  final items = <YTItem>[];
+  for (final c in contents) {
+    final card = jm(c, ['musicTwoRowItemRenderer']);
+    final episode = jm(c, ['musicMultiRowListItemRenderer']);
+    final row = jm(c, ['musicResponsiveListItemRenderer']);
+    final item = card != null
+        ? homeTwoRowItem(TwoRowItemRenderer(card))
+        : episode != null
+        ? podcastEpisodeRow(episode)
+        : row != null
+        ? searchSummaryItem(ListItemRenderer(row))
+        : null;
+    if (item != null) items.add(item);
+  }
+  if (items.isEmpty) return null;
+  return HomeSection(
+    title: title,
+    label: ApiText.cleanOrNull(firstRunText(jm(header, ['strapline']))),
+    thumbnail: rendererThumbnail(jm(header, ['thumbnail'])),
+    endpoint: BrowseEndpoint.fromJson(
+      jm(header, [
+        'moreContentButton',
+        'buttonRenderer',
+        'navigationEndpoint',
+        'browseEndpoint',
+      ]),
+    ),
+    items: items,
+    liveOnly: isLiveOnlyShelf(contents),
+  );
 }
 
 /// Port of `NewReleaseAlbumPage.fromMusicTwoRowItemRenderer`.
@@ -709,10 +860,10 @@ YTItem? gridTwoRowItem(TwoRowItemRenderer r) {
     final artistRuns = split?.firstOrNull?.oddElements();
     var artists = (artistRuns ?? const [])
         .where((run) => run.navigationEndpoint != null)
-        .map((run) => Artist(name: run.text, id: run.browseId))
+        .map(_artist)
         .toList();
     if (artists.isEmpty && artistRuns != null && artistRuns.isNotEmpty) {
-      artists = [Artist(name: artistRuns.first.text)];
+      artists = [Artist(name: ApiText.clean(artistRuns.first.text))];
     }
     return SongItem(
       id: id,
@@ -741,9 +892,7 @@ YTItem? gridTwoRowItem(TwoRowItemRenderer r) {
     return PlaylistItem(
       id: id,
       title: title,
-      author: sub != null && sub.isNotEmpty
-          ? Artist(name: sub.first.text, id: sub.first.browseId)
-          : null,
+      author: sub != null && sub.isNotEmpty ? _artist(sub.first) : null,
       songCountText: songCount,
       thumbnail: thumb,
       playEndpoint: r.overlayWatchPlaylistEndpoint,
@@ -760,7 +909,7 @@ YTItem? gridTwoRowItem(TwoRowItemRenderer r) {
     if (id == null) return null;
     return ArtistItem(
       id: id,
-      title: r.titleRuns?.lastOrNull?.text ?? title,
+      title: r.lastTitle ?? title,
       thumbnail: thumb,
       shuffleEndpoint: r.menuWatchPlaylistEndpoint('MUSIC_SHUFFLE'),
       radioEndpoint: r.menuWatchPlaylistEndpoint('MIX'),
@@ -784,9 +933,9 @@ SongItem? albumSong(ListItemRenderer r, AlbumItem? album) {
       final type = run.watchMusicVideoType ?? run.pageType;
       if (type == null) continue;
       if (type.contains('MUSIC_VIDEO')) {
-        title ??= run.text;
+        title ??= ApiText.clean(run.text);
       } else if (type.contains('MUSIC_PAGE_TYPE_ARTIST')) {
-        artists.add(Artist(name: run.text, id: run.browseId));
+        artists.add(_artist(run));
       }
     }
   }
@@ -797,9 +946,7 @@ SongItem? albumSong(ListItemRenderer r, AlbumItem? album) {
     albumRef = Album(name: album.title, id: album.browseId);
   } else {
     final run = r.flexRuns(2)?.firstOrNull;
-    if (run?.browseId != null) {
-      albumRef = Album(name: run!.text, id: run.browseId!);
-    }
+    if (run?.browseId != null) albumRef = _album(run!);
   }
   final duration = parseTime(r.fixedColumnText);
   final thumb = r.thumbnail ?? album?.thumbnail;
@@ -824,7 +971,7 @@ SongItem? queueSong(JsonMap renderer) {
   final longByLine = runs(jm(renderer, ['longBylineText']))?.splitBySeparator();
   if (longByLine == null) return null;
   final id = js(renderer, ['videoId']);
-  final title = firstRunText(jm(renderer, ['title']));
+  final title = ApiText.cleanOrNull(firstRunText(jm(renderer, ['title'])));
   final artistRuns = longByLine.firstOrNull?.oddElements();
   final duration = parseTime(firstRunText(jm(renderer, ['lengthText'])));
   final thumb = thumbnailUrl(jm(renderer, ['thumbnail']));
@@ -839,9 +986,7 @@ SongItem? queueSong(JsonMap renderer) {
     id: id,
     title: title,
     artists: _artistsFromRuns(artistRuns),
-    album: albumRun?.browseId != null
-        ? Album(name: albumRun!.text, id: albumRun.browseId!)
-        : null,
+    album: albumRun?.browseId != null ? _album(albumRun!) : null,
     duration: duration,
     musicVideoType: js(renderer, [
       'navigationEndpoint',
@@ -871,12 +1016,8 @@ YTItem? libraryListItem(ListItemRenderer r) {
     return SongItem(
       id: id,
       title: title,
-      artists: artistRuns
-          .map((e) => Artist(name: e.text, id: e.browseId))
-          .toList(),
-      album: albumRun?.browseId != null
-          ? Album(name: albumRun!.text, id: albumRun.browseId!)
-          : null,
+      artists: _artistsFromRuns(artistRuns),
+      album: albumRun?.browseId != null ? _album(albumRun!) : null,
       duration: parseTime(r.fixedColumnText),
       musicVideoType: r.musicVideoType,
       thumbnail: thumb,
@@ -921,7 +1062,7 @@ YTItem? libraryTwoRowItem(TwoRowItemRenderer r) {
       title: title,
       artists: (r.subtitleRuns ?? const [])
           .where((run) => run.browseId != null)
-          .map((run) => Artist(name: run.text, id: run.browseId))
+          .map(_artist)
           .toList(),
       year: int.tryParse(r.subtitleRuns?.lastOrNull?.text ?? ''),
       thumbnail: thumb,
@@ -952,7 +1093,7 @@ SongItem? chartListItem(ListItemRenderer r) {
   final title = r.title;
   final artists = (r.flexRuns(1) ?? const [])
       .where((run) => run.text.trim().isNotEmpty)
-      .map((run) => Artist(name: run.text, id: run.browseId))
+      .map(_artist)
       .toList();
   final third = r.flexRuns(2);
   final thumb = r.thumbnail;

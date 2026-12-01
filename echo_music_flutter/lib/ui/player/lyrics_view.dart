@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -32,6 +33,10 @@ class _LyricsViewState extends State<LyricsView> {
   final _scroll = ItemScrollController();
   DateTime _userScrollUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// While the user scrolls by hand auto-scroll is off, and so is the blur.
+  bool _manualScroll = false;
+  Timer? _manualScrollTimer;
+
   @override
   void initState() {
     super.initState();
@@ -42,7 +47,18 @@ class _LyricsViewState extends State<LyricsView> {
   @override
   void dispose() {
     _sub?.cancel();
+    _manualScrollTimer?.cancel();
     super.dispose();
+  }
+
+  void _onUserScroll() {
+    _userScrollUntil = DateTime.now().add(const Duration(seconds: 3));
+    if (!Settings.instance.lyricsStandardBlur) return;
+    if (!_manualScroll) setState(() => _manualScroll = true);
+    _manualScrollTimer?.cancel();
+    _manualScrollTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _manualScroll = false);
+    });
   }
 
   Future<void> _load({bool refresh = false}) async {
@@ -147,7 +163,7 @@ class _LyricsViewState extends State<LyricsView> {
     } else {
       body = NotificationListener<UserScrollNotification>(
         onNotification: (n) {
-          _userScrollUntil = DateTime.now().add(const Duration(seconds: 3));
+          _onUserScroll();
           return false;
         },
         child: ScrollablePositionedList.builder(
@@ -159,6 +175,9 @@ class _LyricsViewState extends State<LyricsView> {
             final line = _lines[i];
             final isCurrent = i == _current;
             final past = i < _current;
+            final blur = Settings.instance.lyricsStandardBlur && !_manualScroll
+                ? lyricsLineBlurRadius(i, _current)
+                : 0.0;
             return InkWell(
               onTap: Settings.instance.lyricsClickSeeks
                   ? () => player.handler.seek(
@@ -178,12 +197,15 @@ class _LyricsViewState extends State<LyricsView> {
                   fontSize: line.isBackground ? 18 : 26,
                   height: 1.25,
                 ),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    vertical: line.isBackground ? 4 : 10,
-                    horizontal: 4,
+                child: _LineBlur(
+                  radius: blur,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      vertical: line.isBackground ? 4 : 10,
+                      horizontal: 4,
+                    ),
+                    child: Text(line.text, textAlign: align),
                   ),
-                  child: Text(line.text, textAlign: align),
                 ),
               ),
             );
@@ -363,6 +385,45 @@ class _LyricsViewState extends State<LyricsView> {
       await LyricsHelper.instance.setLyrics(widget.meta.id, chosen);
       await _load();
     }
+  }
+}
+
+/// Blur radius of an inactive synced line by its distance from the current
+/// one (port of the "Standard lyrics blur" setting in `Lyrics.kt`): the
+/// active line and its two neighbours stay sharp.
+double lyricsLineBlurRadius(int index, int current) {
+  final distance = (index - current).abs();
+  return switch (distance) {
+    0 || 1 || 2 => 0,
+    3 => 2,
+    4 => 4,
+    _ => 6,
+  };
+}
+
+/// Animates a line's blur the way Compose's `Modifier.blur` radius maps to
+/// a Gaussian sigma (0.57735 * r + 0.5).
+class _LineBlur extends StatelessWidget {
+  final double radius;
+  final Widget child;
+  const _LineBlur({required this.radius, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: radius),
+      duration: const Duration(milliseconds: 400),
+      curve: Curves.easeOut,
+      child: child,
+      builder: (context, r, child) {
+        final sigma = r > 0.01 ? 0.57735 * r + 0.5 : 0.0;
+        return ImageFiltered(
+          enabled: sigma > 0,
+          imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: child,
+        );
+      },
+    );
   }
 }
 

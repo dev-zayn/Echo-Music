@@ -87,7 +87,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                   borderRadius: BorderRadius.circular(28),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(28),
-                    onTap: () => AppNavigator.currentTab.value = 3,
+                    onTap: AppNavigator.focusSearch,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
@@ -101,7 +101,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                           ),
                           const SizedBox(width: 12),
                           Text(
-                            'Search YouTube Music…',
+                            'Artists, Songs, Lyrics & More',
                             style: theme.textTheme.bodyLarge?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),

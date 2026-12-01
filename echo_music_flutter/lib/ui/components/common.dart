@@ -3,8 +3,9 @@ import 'package:shimmer/shimmer.dart';
 
 import '../../core/theme.dart';
 
-/// Uppercase bold section header with optional "Play all" (port of
-/// `NavigationTitle`).
+/// Section header (port of `NavigationTitle`): a bold sentence-case title
+/// with an optional small grey line above it, a picture beside it, a round
+/// play button and an arrow when it opens a page.
 class NavigationTitle extends StatelessWidget {
   final String title;
   final String? label;
@@ -24,6 +25,7 @@ class NavigationTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -38,16 +40,17 @@ class NavigationTitle extends StatelessWidget {
                   if (label != null)
                     Text(
                       label!,
-                      style: theme.textTheme.labelLarge,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   Text(
-                    title.toUpperCase(),
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: theme.colorScheme.onSurfaceVariant,
-                      letterSpacing: 0.4,
+                    title,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: scheme.onSurface,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -55,32 +58,30 @@ class NavigationTitle extends StatelessWidget {
                 ],
               ),
             ),
-            if (onPlayAll != null)
+            // A round play button instead of a "Play all" pill on every
+            // section: the titles stay light.
+            if (onPlayAll != null) ...[
+              const SizedBox(width: 12),
               SizedBox(
-                height: 28,
-                child: OutlinedButton(
+                width: 36,
+                height: 36,
+                child: IconButton.filled(
                   onPressed: onPlayAll,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    side: BorderSide(
-                      color: theme.colorScheme.onSurfaceVariant.withValues(
-                        alpha: 0.5,
-                      ),
-                    ),
-                    foregroundColor: theme.colorScheme.onSurfaceVariant,
+                  tooltip: 'Play all',
+                  padding: EdgeInsets.zero,
+                  iconSize: 20,
+                  style: IconButton.styleFrom(
+                    backgroundColor: scheme.surfaceContainerHigh,
+                    foregroundColor: scheme.onSurface,
                   ),
-                  child: Text('Play all', style: theme.textTheme.labelSmall),
+                  icon: const Icon(Icons.play_arrow_rounded),
                 ),
               ),
-            if (onTap != null)
-              Icon(
-                Icons.arrow_forward_rounded,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            ],
+            if (onTap != null) ...[
+              const SizedBox(width: 12),
+              Icon(Icons.arrow_forward_rounded, color: scheme.onSurfaceVariant),
+            ],
           ],
         ),
       ),
@@ -88,12 +89,14 @@ class NavigationTitle extends StatelessWidget {
   }
 }
 
-/// Horizontal row of selectable pill chips.
+/// Horizontal row of selectable pill chips, optionally led by [leading]
+/// (Home's "Surprise me" button).
 class ChipsRow extends StatelessWidget {
   final List<String> labels;
   final int? selected;
   final ValueChanged<int?> onSelected;
   final EdgeInsets padding;
+  final Widget? leading;
 
   const ChipsRow({
     super.key,
@@ -101,19 +104,23 @@ class ChipsRow extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     this.padding = const EdgeInsets.symmetric(horizontal: 16),
+    this.leading,
   });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final lead = leading == null ? 0 : 1;
     return SizedBox(
       height: 44,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: padding,
-        itemCount: labels.length,
+        itemCount: labels.length + lead,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, i) {
+        itemBuilder: (context, index) {
+          if (index < lead) return Center(child: leading);
+          final i = index - lead;
           final isSel = selected == i;
           return Material(
             color: isSel ? scheme.primary : scheme.surfaceContainerHigh,

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/utils.dart';
 import '../../data/database.dart';
@@ -7,6 +6,8 @@ import '../../data/download_manager.dart';
 import '../../data/settings.dart';
 import '../../stream/stream_resolver.dart';
 import '../components/common.dart';
+import '../components/external_links.dart';
+import '../player/lyrics_provider_order_sheet.dart';
 import '../screens/account_screen.dart';
 
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -444,6 +445,13 @@ class PlayerSettings extends StatelessWidget {
       groups: [
         _Group(
           children: [
+            _Switch(
+              icon: Icons.fast_forward_rounded,
+              title: 'Show 10-second seek buttons',
+              subtitle: 'Show backward and forward buttons in the full player',
+              value: s.showSeekButtons,
+              onChanged: (v) => s.showSeekButtons = v,
+            ),
             _Row(
               icon: Icons.graphic_eq_rounded,
               title: 'Audio quality',
@@ -540,6 +548,14 @@ class PlayerSettings extends StatelessWidget {
               onChanged: (v) => s.lyricsClickSeeks = v,
             ),
             _Switch(
+              icon: Icons.blur_on_rounded,
+              title: 'Standard lyrics blur',
+              subtitle:
+                  'Apply blur to inactive lyrics lines for a premium focus effect',
+              value: s.lyricsStandardBlur,
+              onChanged: (v) => s.lyricsStandardBlur = v,
+            ),
+            _Switch(
               icon: Icons.bolt_rounded,
               title: 'BetterLyrics',
               subtitle: 'Word-synced lyrics',
@@ -564,6 +580,12 @@ class PlayerSettings extends StatelessWidget {
               subtitle: 'Unsynced fallback',
               value: s.enableYouTubeLyrics,
               onChanged: (v) => s.enableYouTubeLyrics = v,
+            ),
+            _Row(
+              icon: Icons.low_priority_rounded,
+              title: 'Lyrics provider priority',
+              subtitle: 'Drag to reorder which provider is tried first',
+              onTap: () => showLyricsProviderOrderSheet(context),
             ),
           ],
         ),
@@ -600,6 +622,24 @@ class ContentSettings extends StatelessWidget {
               title: 'Hide YouTube Shorts',
               value: s.hideYoutubeShorts,
               onChanged: (v) => s.hideYoutubeShorts = v,
+            ),
+          ],
+        ),
+        _Group(
+          children: [
+            _Switch(
+              icon: Icons.album_outlined,
+              title: 'Featured carousel',
+              subtitle: 'Show the large auto-scrolling carousel on Home',
+              value: s.showHomeHeroCarousel,
+              onChanged: (v) => s.showHomeHeroCarousel = v,
+            ),
+            _Switch(
+              icon: Icons.explore_outlined,
+              title: 'Mood and genres',
+              subtitle: 'Show mood and genre shortcuts on Home',
+              value: s.showHomeMoodAndGenres,
+              onChanged: (v) => s.showHomeMoodAndGenres = v,
             ),
           ],
         ),
@@ -876,19 +916,17 @@ class AboutScreen extends StatelessWidget {
                 icon: Icons.code_rounded,
                 title: 'Source code',
                 subtitle: 'github.com/iad1tya/Echo-Music',
-                onTap: () => launchUrl(
-                  Uri.parse('https://github.com/iad1tya/Echo-Music'),
-                  mode: LaunchMode.externalApplication,
+                onTap: () => openExternalUrl(
+                  context,
+                  'https://github.com/iad1tya/Echo-Music',
                 ),
               ),
               _Row(
                 icon: Icons.discord,
                 title: 'Discord',
                 subtitle: 'Join the community',
-                onTap: () => launchUrl(
-                  Uri.parse('https://discord.gg/Xt5hgsJJuA'),
-                  mode: LaunchMode.externalApplication,
-                ),
+                onTap: () =>
+                    openExternalUrl(context, 'https://discord.gg/Xt5hgsJJuA'),
               ),
               _Row(
                 icon: Icons.policy_outlined,

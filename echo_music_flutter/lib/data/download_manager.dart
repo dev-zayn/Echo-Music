@@ -18,6 +18,9 @@ class DownloadProgress {
   const DownloadProgress(this.state, this.progress);
 }
 
+/// Aggregate download state of a song collection (playlist, album).
+enum CollectionDownloadState { stopped, downloading, completed }
+
 /// Offline downloads (port of `DownloadUtil` / `ExoDownloadService` on a
 /// plain HTTP download into the app's documents directory).
 class DownloadManager extends ChangeNotifier {
@@ -40,11 +43,59 @@ class DownloadManager extends ChangeNotifier {
   Map<String, DownloadProgress> get progress => Map.unmodifiable(_progress);
   DownloadProgress? stateOf(String id) => _progress[id];
 
+  /// Port of `DownloadUtil.computeDownloadState`: completed when every song
+  /// is, downloading while any is queued or downloading, otherwise stopped
+  /// (including an empty or missing collection).
+  static CollectionDownloadState computeDownloadState(
+    Iterable<String>? songIds,
+    Map<String, DownloadProgress> downloads,
+  ) {
+    if (songIds == null || songIds.isEmpty) {
+      return CollectionDownloadState.stopped;
+    }
+    if (songIds.every(
+      (id) => downloads[id]?.state == DownloadState.completed,
+    )) {
+      return CollectionDownloadState.completed;
+    }
+    if (songIds.any((id) {
+      final s = downloads[id]?.state;
+      return s == DownloadState.queued || s == DownloadState.downloading;
+    })) {
+      return CollectionDownloadState.downloading;
+    }
+    return CollectionDownloadState.stopped;
+  }
+
+  /// Port of `DownloadUtil.hasDownload`: the song is downloaded, queued or
+  /// downloading (failed and unknown songs still need a download).
+  static bool hasDownload(
+    String songId,
+    Map<String, DownloadProgress> downloads,
+  ) {
+    final s = downloads[songId]?.state;
+    return s == DownloadState.completed ||
+        s == DownloadState.queued ||
+        s == DownloadState.downloading;
+  }
+
+  CollectionDownloadState collectionState(Iterable<String> songIds) =>
+      computeDownloadState(songIds, _progress);
+
+  /// The songs of [items] that still need downloading.
+  List<MediaMetadata> missing(Iterable<MediaMetadata> items) =>
+      items.where((m) => !hasDownload(m.id, _progress)).toList();
+
   Set<String> _downloaded = {};
   bool _loaded = false;
 
   Future<void> load() async {
     if (_loaded) return;
+    try {
+      await AppDatabase.instance.reconcileDownloads();
+    } catch (e) {
+      debugPrint('download reconcile failed: $e');
+    }
     _downloaded = (await AppDatabase.instance.allDownloadPaths()).keys.toSet();
     for (final id in _downloaded) {
       _progress[id] = const DownloadProgress(DownloadState.completed, 1);
@@ -118,13 +169,27 @@ class DownloadManager extends ChangeNotifier {
         },
       );
       final bytes = await File(path).length();
-      await AppDatabase.instance.insertSong(m);
+      try {
+        await AppDatabase.instance.insertSong(m);
+      } catch (e) {
+        // putDownload still records the file, with a placeholder song row.
+        debugPrint('download metadata failed ${m.id}: $e');
+      }
       await AppDatabase.instance.putDownload(
         m.id,
         p.basename(path),
         stream.mimeType,
         bytes,
+        title: m.title,
       );
+      if (token.isCancelled) {
+        // remove() ran while the download was being recorded: undo it.
+        await AppDatabase.instance.removeDownload(m.id);
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+        _progress.remove(m.id);
+        return;
+      }
       _downloaded.add(m.id);
       _progress[m.id] = const DownloadProgress(DownloadState.completed, 1);
     } catch (e) {

@@ -8,6 +8,7 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt;
 import '../innertube/json_utils.dart';
 import '../innertube/youtube.dart';
 import '../innertube/youtube_client.dart';
+import '../playback/playback_error.dart';
 
 /// A resolved, playable audio stream for a video.
 class ResolvedStream {
@@ -48,6 +49,20 @@ class StreamResolveException implements Exception {
   String toString() => 'StreamResolveException: $message';
 }
 
+/// The stream host (or InnerTube) answered 429/503: "too many requests right
+/// now", not a broken song. The caller should wait and retry instead of
+/// failing the track (port of `MusicService.isRateLimitedError`).
+class StreamRateLimitedException extends StreamResolveException {
+  final int statusCode;
+  StreamRateLimitedException(this.statusCode)
+    : super(
+        'HTTP $statusCode '
+        '${statusCode == 503 ? 'Service Unavailable' : 'Too Many Requests'}',
+      );
+}
+
+enum _ProbeResult { ok, rejected, paced }
+
 /// Resolves googlevideo stream URLs.
 ///
 /// Port of the decisive parts of `YTPlayerUtils.kt` / `InnerTubeXResolver`:
@@ -66,6 +81,24 @@ class StreamResolver {
   final _cache = <String, ResolvedStream>{};
   final _inFlight = <String, Future<ResolvedStream>>{};
   final _excluded = <String, Map<String, DateTime>>{};
+
+  /// URLs whose probe was answered 429/503. They are valid, so a retry probes
+  /// the same URL again instead of minting a new one.
+  final _paced = <String, ResolvedStream>{};
+  DateTime? _lastRateLimitAt;
+  int _lastRateLimitStatus = 429;
+
+  /// True while the stream host is still pacing us after a 429/503:
+  /// prefetching stays off so it does not extend the window.
+  bool get isRateLimitedRecently {
+    final at = _lastRateLimitAt;
+    return at != null && DateTime.now().difference(at) < rateLimitCooldown;
+  }
+
+  void _markRateLimited(int status) {
+    _lastRateLimitAt = DateTime.now();
+    _lastRateLimitStatus = status;
+  }
 
   AudioQualityPref quality = AudioQualityPref.auto;
 
@@ -111,6 +144,7 @@ class StreamResolver {
   void clearCache() {
     _cache.clear();
     _excluded.clear();
+    _paced.clear();
   }
 
   /// Record that googlevideo refused [url] mid-playback so the minting client
@@ -139,8 +173,28 @@ class StreamResolver {
         await yt0.refreshVisitorData();
       } catch (_) {}
     }
+    final paced = _paced.remove(videoId);
+    if (paced != null && !paced.isExpired) {
+      final probe = await _validate(
+        paced.url,
+        paced.headers,
+        paced.contentLength,
+      );
+      if (probe == _ProbeResult.ok) {
+        _cache[videoId] = paced;
+        debugPrint('[stream] $videoId paced URL accepted again');
+        return paced;
+      }
+      if (probe == _ProbeResult.paced) {
+        _paced[videoId] = paced;
+        throw StreamRateLimitedException(_lastRateLimitStatus);
+      }
+    }
     final excluded = _excludedFor(videoId);
     String? lastReason;
+    // InnerTube itself paced a client: if nothing else works either, report
+    // it as pacing so the player waits instead of failing the song.
+    int? innerTubePaced;
 
     for (final client in _directUrlClients) {
       if (excluded.contains(client.clientName + client.clientVersion)) continue;
@@ -189,11 +243,11 @@ class StreamResolver {
         final url = js(format, ['url'])!;
         final headers = client.mediaHeaders();
         final contentLength = ji(format, ['contentLength']);
-        final ok = await _validate(url, headers, contentLength);
+        final probe = await _validate(url, headers, contentLength);
         debugPrint(
-          '[stream] $videoId ${client.clientName}: ${js(format, ['mimeType'])} valid=$ok (${sw.elapsedMilliseconds}ms)',
+          '[stream] $videoId ${client.clientName}: ${js(format, ['mimeType'])} probe=${probe.name} (${sw.elapsedMilliseconds}ms)',
         );
-        if (!ok) {
+        if (probe == _ProbeResult.rejected) {
           lastReason = '${client.clientName}: stream URL rejected';
           continue;
         }
@@ -213,12 +267,24 @@ class StreamResolver {
           expiresAt: DateTime.now().add(Duration(seconds: expires)),
           durationSeconds: ji(res, ['videoDetails', 'lengthSeconds']),
         );
+        if (probe == _ProbeResult.paced) {
+          // The host is pacing us: the URL is fine, asking other clients for
+          // more URLs on the same host would only extend the window.
+          _paced[videoId] = stream;
+          throw StreamRateLimitedException(_lastRateLimitStatus);
+        }
         _cache[videoId] = stream;
         debugPrint('[stream] $videoId resolved via ${client.clientName}');
         return stream;
+      } on StreamRateLimitedException {
+        rethrow;
       } catch (e, st) {
         debugPrint('[stream] $videoId ${client.clientName} failed: $e\n$st');
         lastReason = '${client.clientName}: $e';
+        if (e is DioException) {
+          final code = e.response?.statusCode;
+          if (isRateLimitedStatus(code)) innerTubePaced = code;
+        }
       }
     }
 
@@ -246,6 +312,10 @@ class StreamResolver {
       lastReason = 'piped: $e';
     }
 
+    if (innerTubePaced != null) {
+      _markRateLimited(innerTubePaced);
+      throw StreamRateLimitedException(innerTubePaced);
+    }
     throw StreamResolveException(lastReason ?? 'No stream found');
   }
 
@@ -280,8 +350,9 @@ class StreamResolver {
   /// Mirrors `YTPlayerUtils.validateStatus`: probe the last byte when the
   /// size is known (rejects 1 MiB "preview" URLs), else the first byte.
   /// Uses a ranged GET because googlevideo answers HEAD with 403 for the
-  /// ANDROID_VR / IOS clients even though GET succeeds.
-  Future<bool> _validate(
+  /// ANDROID_VR / IOS clients even though GET succeeds. A 429/503 is host
+  /// pacing, reported apart from a rejected URL.
+  Future<_ProbeResult> _validate(
     String url,
     Map<String, String> headers,
     int? contentLength,
@@ -300,12 +371,20 @@ class StreamResolver {
           )
           .timeout(const Duration(seconds: 15));
       final code = res.statusCode ?? 0;
-      return (code >= 200 && code < 300) || code == 405;
+      if (isRateLimitedStatus(code)) {
+        _markRateLimited(code);
+        return _ProbeResult.paced;
+      }
+      return (code >= 200 && code < 300) || code == 405
+          ? _ProbeResult.ok
+          : _ProbeResult.rejected;
     } on DioException catch (e) {
       // Network hiccup: accept optimistically; the player has its own retry.
-      return e.type != DioExceptionType.badResponse;
+      return e.type != DioExceptionType.badResponse
+          ? _ProbeResult.ok
+          : _ProbeResult.rejected;
     } catch (_) {
-      return false;
+      return _ProbeResult.rejected;
     }
   }
 

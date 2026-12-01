@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'api_text.dart';
 import 'innertube_client.dart';
 import 'json_utils.dart';
 import 'models/yt_item.dart';
 import 'pages/pages.dart';
 import 'renderers.dart';
+import 'search_order.dart';
 import 'youtube_client.dart';
 
 /// High-level YouTube Music API — port of the Kotlin `YouTube` object.
@@ -125,7 +127,7 @@ class YouTube {
       'sectionListRenderer',
       'contents',
     ]);
-    final summaries = <SearchSummary>[];
+    final shelfSummaries = <SearchSummary>[];
     final flatItems = <YTItem>[];
     for (final c in contents) {
       final card = jm(c, ['musicCardShelfRenderer']);
@@ -133,12 +135,14 @@ class YouTube {
       final itemSection = jm(c, ['itemSectionRenderer']);
       if (card != null) {
         final title =
-            firstRunText(
-              jm(card, [
-                'header',
-                'musicCardShelfHeaderBasicRenderer',
-                'title',
-              ]),
+            ApiText.cleanOrNull(
+              firstRunText(
+                jm(card, [
+                  'header',
+                  'musicCardShelfHeaderBasicRenderer',
+                  'title',
+                ]),
+              ),
             ) ??
             'Top result';
         final items = <YTItem>[];
@@ -153,10 +157,11 @@ class YouTube {
         }
         final distinct = _distinctById(items);
         if (distinct.isNotEmpty) {
-          summaries.add(SearchSummary(title: title, items: distinct));
+          shelfSummaries.add(SearchSummary(title: title, items: distinct));
         }
       } else if (shelf != null) {
-        final title = firstRunText(jm(shelf, ['title'])) ?? 'Other';
+        final title =
+            ApiText.cleanOrNull(firstRunText(jm(shelf, ['title']))) ?? 'Other';
         final items = <YTItem>[];
         for (final cc in jml(shelf, ['contents'])) {
           final r = jm(cc, ['musicResponsiveListItemRenderer']);
@@ -167,7 +172,7 @@ class YouTube {
         }
         final distinct = _distinctById(items);
         if (distinct.isNotEmpty) {
-          summaries.add(SearchSummary(title: title, items: distinct));
+          shelfSummaries.add(SearchSummary(title: title, items: distinct));
         }
       } else if (itemSection != null) {
         for (final cc in jml(itemSection, ['contents'])) {
@@ -179,6 +184,14 @@ class YouTube {
         }
       }
     }
+    // YouTube often ranks a song's music video first: the album track of the
+    // same song by the same artist, when the results hold it, leads the top
+    // result instead.
+    final ranked = _distinctById([
+      ...shelfSummaries.expand((s) => s.items),
+      ...flatItems,
+    ]);
+    final summaries = withTrackOnTop(shelfSummaries, ranked);
     void addGroup(String title, List<YTItem> items) {
       if (items.isNotEmpty) {
         summaries.add(SearchSummary(title: title, items: items));
@@ -277,10 +290,10 @@ class YouTube {
       final albumItem = AlbumItem(
         browseId: browseId,
         playlistId: playlistId ?? '',
-        title: firstRunText(jm(header, ['title'])) ?? '',
+        title: ApiText.clean(firstRunText(jm(header, ['title'])) ?? ''),
         artists: subtitle
             .where((r) => r.navigationEndpoint != null)
-            .map((r) => Artist(name: r.text, id: r.browseId))
+            .map((r) => Artist(name: ApiText.clean(r.text), id: r.browseId))
             .toList(),
         year: int.tryParse(subtitle.lastOrNull?.text ?? ''),
         thumbnail:
@@ -345,10 +358,10 @@ class YouTube {
     final albumItem = AlbumItem(
       browseId: browseId,
       playlistId: playlistId,
-      title: firstRunText(jm(header, ['title'])) ?? '',
+      title: ApiText.clean(firstRunText(jm(header, ['title'])) ?? ''),
       artists:
           (runs(jm(header, ['straplineTextOne']))?.oddElements() ?? const [])
-              .map((r) => Artist(name: r.text, id: r.browseId))
+              .map((r) => Artist(name: ApiText.clean(r.text), id: r.browseId))
               .toList(),
       year: int.tryParse(lastRunText(jm(header, ['subtitle'])) ?? ''),
       thumbnail: rendererThumbnail(jm(header, ['thumbnail'])) ?? '',
@@ -493,7 +506,10 @@ class YouTube {
     return _continueAlbumSongs(songs, cont, album);
   }
 
-  String? _findDescription(JsonMap res) {
+  String? _findDescription(JsonMap res) =>
+      ApiText.cleanOrNull(_rawDescription(res));
+
+  String? _rawDescription(JsonMap res) {
     String? fromContents(List<JsonMap> tabs) {
       for (final tab in tabs) {
         for (final c in jml(tab, [
@@ -559,6 +575,7 @@ class YouTube {
       );
     }
     description ??= runsText(jm(immersive, ['description']));
+    description = ApiText.cleanOrNull(description);
 
     final firstShelfItem = jm(sectionContents.firstOrNull, [
       'musicShelfRenderer',
@@ -572,11 +589,12 @@ class YouTube {
 
     final artistItem = ArtistItem(
       id: browseId,
-      title:
-          firstRunText(jm(immersive, ['title'])) ??
-          firstRunText(jm(visual, ['title'])) ??
-          firstRunText(jm(plain, ['title'])) ??
-          '',
+      title: ApiText.clean(
+        firstRunText(jm(immersive, ['title'])) ??
+            firstRunText(jm(visual, ['title'])) ??
+            firstRunText(jm(plain, ['title'])) ??
+            '',
+      ),
       thumbnail:
           rendererThumbnail(jm(immersive, ['thumbnail'])) ??
           rendererThumbnail(jm(visual, ['foregroundThumbnail'])) ??
@@ -630,7 +648,7 @@ class YouTube {
           final titleRuns = runs(jm(shelf, ['title']));
           sections.add(
             ArtistSection(
-              title: titleRuns?.firstOrNull?.text ?? '',
+              title: ApiText.clean(titleRuns?.firstOrNull?.text ?? ''),
               items: items,
               moreEndpoint: BrowseEndpoint.fromJson(
                 jm(titleRuns?.firstOrNull?.navigationEndpoint, [
@@ -641,12 +659,14 @@ class YouTube {
           );
         }
       } else if (carousel != null) {
-        final title = firstRunText(
-          jm(carousel, [
-            'header',
-            'musicCarouselShelfBasicHeaderRenderer',
-            'title',
-          ]),
+        final title = ApiText.cleanOrNull(
+          firstRunText(
+            jm(carousel, [
+              'header',
+              'musicCarouselShelfBasicHeaderRenderer',
+              'title',
+            ]),
+          ),
         );
         if (title == null) continue;
         final items = <YTItem>[];
@@ -732,8 +752,8 @@ class YouTube {
     final carousel = jm(section, ['musicCarouselShelfRenderer']);
     final playlistShelf = jm(section, ['musicPlaylistShelfRenderer']);
     final shelf = jm(section, ['musicShelfRenderer']);
-    final headerTitle = firstRunText(
-      jm(res, ['header', 'musicHeaderRenderer', 'title']),
+    final headerTitle = ApiText.cleanOrNull(
+      firstRunText(jm(res, ['header', 'musicHeaderRenderer', 'title'])),
     );
 
     if (grid != null) {
@@ -962,9 +982,12 @@ class YouTube {
     return PlaylistPage(
       playlist: PlaylistItem(
         id: playlistId,
-        title: firstRunText(jm(header, ['title'])) ?? '',
+        title: ApiText.clean(firstRunText(jm(header, ['title'])) ?? ''),
         author: authorRun != null
-            ? Artist(name: authorRun.text, id: authorRun.browseId)
+            ? Artist(
+                name: ApiText.clean(authorRun.text),
+                id: authorRun.browseId,
+              )
             : null,
         songCountText: firstRunText(jm(header, ['secondSubtitle'])),
         thumbnail: rendererThumbnail(jm(header, ['thumbnail'])) ?? '',
@@ -1145,6 +1168,8 @@ class YouTube {
     );
   }
 
+  /// The shelves of a Home page, without the "Listen together" stations,
+  /// live streams the app cannot join.
   List<HomeSection> _homeSections(List<JsonMap> contents) {
     final sections = <HomeSection>[];
     for (final c in contents) {
@@ -1152,35 +1177,10 @@ class YouTube {
           jm(c, ['musicCarouselShelfRenderer']) ??
           jm(c, ['musicImmersiveCarouselShelfRenderer']);
       if (carousel == null) continue;
-      final header = jm(carousel, [
-        'header',
-        'musicCarouselShelfBasicHeaderRenderer',
-      ]);
-      final title = firstRunText(jm(header, ['title']));
-      if (title == null) continue;
-      final items = jml(carousel, ['contents'])
-          .map((cc) => jm(cc, ['musicTwoRowItemRenderer']))
-          .whereType<JsonMap>()
-          .map((r) => homeTwoRowItem(TwoRowItemRenderer(r)))
-          .whereType<YTItem>()
-          .toList();
-      if (items.isEmpty) continue;
-      sections.add(
-        HomeSection(
-          title: title,
-          label: firstRunText(jm(header, ['strapline'])),
-          thumbnail: rendererThumbnail(jm(header, ['thumbnail'])),
-          endpoint: BrowseEndpoint.fromJson(
-            jm(header, [
-              'moreContentButton',
-              'buttonRenderer',
-              'navigationEndpoint',
-              'browseEndpoint',
-            ]),
-          ),
-          items: items,
-        ),
-      );
+      final section = homeShelf(carousel);
+      if (section != null && !section.isStationListenTogether) {
+        sections.add(section);
+      }
     }
     return sections;
   }
@@ -1580,7 +1580,7 @@ class YouTube {
           .toList();
       sections.add(
         HistorySection(
-          title: firstRunText(jm(shelf, ['title'])) ?? '',
+          title: ApiText.clean(firstRunText(jm(shelf, ['title'])) ?? ''),
           songs: songs,
         ),
       );

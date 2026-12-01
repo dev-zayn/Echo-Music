@@ -13,13 +13,45 @@ class HomeSection {
   final String? thumbnail;
   final BrowseEndpoint? endpoint;
   final List<YTItem> items;
+
+  /// Every item is a live stream, as in the "Listen together" stations.
+  final bool liveOnly;
+
   const HomeSection({
     required this.title,
     this.label,
     this.thumbnail,
     this.endpoint,
     required this.items,
+    this.liveOnly = false,
   });
+
+  /// The "Listen together" stations: live streams the app cannot join.
+  /// Recognized by their items, whatever the language: the title alone
+  /// matched only in English, so in Italian ("Da ascoltare insieme") they
+  /// showed.
+  bool get isStationListenTogether {
+    if (liveOnly) return true;
+    final titleUpper = title.toUpperCase();
+    final labelUpper = (label ?? '').toUpperCase();
+    return titleUpper.contains('LISTEN TOGETHER') ||
+        (labelUpper.contains('STATION') &&
+            titleUpper.contains('LISTEN TOGETHER')) ||
+        (labelUpper.contains('LISTEN TOGETHER') &&
+            titleUpper.contains('STATION'));
+  }
+
+  /// YouTube Music's "Listen again", recognized in any language by the
+  /// account's name it carries above its title. It is left out of Home: it
+  /// mostly held podcast episodes, which Home keeps apart, so it showed one
+  /// or two songs.
+  bool isListenAgain(String? accountName) {
+    final l = label?.trim() ?? '';
+    final name = accountName?.trim() ?? '';
+    return l.isNotEmpty &&
+        name.isNotEmpty &&
+        l.toLowerCase() == name.toLowerCase();
+  }
 
   HomeSection copyWith({List<YTItem>? items}) => HomeSection(
     title: title,
@@ -27,6 +59,7 @@ class HomeSection {
     thumbnail: thumbnail,
     endpoint: endpoint,
     items: items ?? this.items,
+    liveOnly: liveOnly,
   );
 }
 
@@ -36,27 +69,46 @@ class HomePage {
   final String? continuation;
   const HomePage({this.chips, required this.sections, this.continuation});
 
-  HomePage filter({bool hideExplicit = false, bool hideVideos = false}) =>
-      HomePage(
-        chips: chips,
-        sections: sections
-            .map(
-              (s) => s.copyWith(
-                items: s.items
-                    .filterExplicit(hideExplicit)
-                    .filterVideoSongs(hideVideos),
-              ),
-            )
-            .where((s) => s.items.isNotEmpty)
-            .toList(),
-        continuation: continuation,
-      );
+  /// The sections Home shows (port of the filtering in `HomeViewModel`):
+  /// without the "Listen together" stations and "Listen again" (recognized by
+  /// [accountName]), with the content preferences applied to every shelf and
+  /// without podcast episodes when [hidePodcasts] (the music Home). Shelves
+  /// left empty are dropped.
+  HomePage filter({
+    bool hideExplicit = false,
+    bool hideVideos = false,
+    bool hideShorts = false,
+    bool hidePodcasts = false,
+    String? accountName,
+  }) => HomePage(
+    chips: chips,
+    sections: sections
+        .where(
+          (s) => !s.isStationListenTogether && !s.isListenAgain(accountName),
+        )
+        .map((s) {
+          var items = s.items;
+          if (hidePodcasts) items = items.filterPodcasts();
+          return s.copyWith(
+            items: items
+                .filterExplicit(hideExplicit)
+                .filterVideoSongs(hideVideos)
+                .filterYoutubeShorts(hideShorts),
+          );
+        })
+        .where((s) => s.items.isNotEmpty)
+        .toList(),
+    continuation: continuation,
+  );
 }
 
 class SearchSummary {
   final String title;
   final List<YTItem> items;
   const SearchSummary({required this.title, required this.items});
+
+  SearchSummary copyWith({List<YTItem>? items}) =>
+      SearchSummary(title: title, items: items ?? this.items);
 }
 
 class SearchSummaryPage {

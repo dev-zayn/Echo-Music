@@ -25,10 +25,16 @@ class SyncManager extends ChangeNotifier {
     syncing = true;
     notifyListeners();
     try {
-      await _step('Syncing liked songs…', syncLikedSongs);
+      var likedSongsSynced = false;
+      await _step('Syncing liked songs…', () async {
+        likedSongsSynced = await syncLikedSongs();
+      });
       await _step('Syncing albums…', syncLikedAlbums);
       await _step('Syncing artists…', syncArtists);
       await _step('Syncing playlists…', syncSavedPlaylists);
+      // Advance the watermark only when every local like reached YouTube
+      // Music; otherwise the next sync would unlike the ones that failed (#851).
+      if (likedSongsSynced) Settings.instance.lastFullSync = DateTime.now();
       lastSync = DateTime.now();
       status = 'Library synced';
     } catch (e) {
@@ -50,20 +56,81 @@ class SyncManager extends ChangeNotifier {
     }
   }
 
-  Future<void> syncLikedSongs() async {
-    final db = AppDatabase.instance;
+  /// Returns whether every local like is on YouTube Music (port of
+  /// `executeSyncLikedSongs`).
+  Future<bool> syncLikedSongs() async {
     final page = await YouTube.instance.playlistCompleted('LM');
-    final remoteIds = page.songs.map((s) => s.id).toSet();
+    return applyLikedSongs(
+      page.songs,
+      lastFullSync: Settings.instance.lastFullSync,
+      likeRemote: (id) => YouTube.instance.likeVideo(id, true),
+    );
+  }
+
+  /// Merges the remote "Liked music" list ([remote], newest first) into the
+  /// database. Local likes missing remotely are uploaded through [likeRemote]
+  /// when they are newer than [lastFullSync] (or there was no full sync yet),
+  /// and unliked otherwise. Returns false if any upload failed.
+  @visibleForTesting
+  Future<bool> applyLikedSongs(
+    List<SongItem> remote, {
+    required DateTime? lastFullSync,
+    required Future<void> Function(String id) likeRemote,
+  }) async {
+    final db = AppDatabase.instance;
+    final remoteIds = remote.map((s) => s.id).toSet();
     final local = await db.likedSongs();
-    for (final s in page.songs.reversed) {
-      final m = s;
-      await db.insertSong(MediaMetadata.fromSongItem(m));
-      final row = await db.song(m.id);
-      if (row?.song.liked != true) await db.setLiked(m.id, true);
+    var allLikesPushed = true;
+
+    if (remote.isEmpty && local.isNotEmpty) {
+      // An empty LM page next to local likes is far likelier a bad response
+      // than an emptied library: keep the local likes (#851).
+      debugPrint(
+        'syncLikedSongs: remote LM is empty with ${local.length} local likes; '
+        'keeping them',
+      );
+    } else {
+      for (final s in local) {
+        if (remoteIds.contains(s.id) || s.song.isLocal) continue;
+        try {
+          final likedDate = s.song.likedDate;
+          if (lastFullSync == null ||
+              likedDate == null ||
+              likedDate.isAfter(lastFullSync)) {
+            try {
+              await likeRemote(s.id);
+            } catch (e) {
+              allLikesPushed = false;
+              debugPrint('Failed to like song on YouTube: ${s.id}: $e');
+            }
+            if (likedDate == null) await db.setLiked(s.id, true);
+          } else {
+            await db.setLiked(s.id, false);
+          }
+        } catch (e) {
+          allLikesPushed = false;
+          debugPrint('Failed to update song ${s.id}: $e');
+        }
+      }
     }
-    for (final s in local) {
-      if (!remoteIds.contains(s.id)) await db.setLiked(s.id, false);
+
+    // LM lists the newest like first. Give each track a likedDate one second
+    // older than the track above it, so "date liked" keeps that order (#849).
+    final now = DateTime.now();
+    for (var i = 0; i < remote.length; i++) {
+      final s = remote[i];
+      try {
+        await db.insertSong(MediaMetadata.fromSongItem(s));
+        await db.setLiked(
+          s.id,
+          true,
+          likedDate: now.subtract(Duration(seconds: i)),
+        );
+      } catch (e) {
+        debugPrint('Failed to process liked song ${s.id}: $e');
+      }
     }
+    return allLikesPushed;
   }
 
   Future<void> syncLikedAlbums() async {
@@ -110,12 +177,18 @@ class SyncManager extends ChangeNotifier {
   }
 
   Future<void> syncSavedPlaylists() async {
-    final db = AppDatabase.instance;
     final page = await YouTube.instance.libraryCompleted(
       'FEmusic_liked_playlists',
     );
-    final remote = page.items
-        .whereType<PlaylistItem>()
+    await applySavedPlaylists(page.items.whereType<PlaylistItem>().toList());
+  }
+
+  /// Saves the remote library playlists locally and drops synced ones that
+  /// are gone remotely, unless the remote list is empty (#788).
+  @visibleForTesting
+  Future<void> applySavedPlaylists(List<PlaylistItem> playlists) async {
+    final db = AppDatabase.instance;
+    final remote = playlists
         .where((p) => p.id != 'LM' && p.id != 'SE')
         .toList();
     final remoteIds = remote.map((p) => p.id).toSet();
@@ -129,6 +202,8 @@ class SyncManager extends ChangeNotifier {
         thumbnailUrl: p.thumbnail,
       );
     }
+    // An empty response is likelier a failed parse than an emptied library.
+    if (remote.isEmpty) return;
     for (final pl in await db.playlists()) {
       final b = pl.playlist.browseId;
       if (b != null && !remoteIds.contains(b)) {

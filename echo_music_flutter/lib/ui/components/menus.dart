@@ -221,18 +221,14 @@ Future<void> showSongMenu(
         Icons.playlist_remove_rounded,
         'Remove from playlist',
         () async {
-          await db.removeFromPlaylist(playlistId, song.id);
+          final removed = await db.removeFromPlaylist(playlistId, song.id);
           final pl = await db.playlist(playlistId);
-          if (pl?.browseId != null &&
-              Settings.instance.isLoggedIn &&
-              song.setVideoId != null) {
-            try {
-              await YouTube.instance.removeFromPlaylist(
-                pl!.browseId!,
-                song.id,
-                song.setVideoId!,
-              );
-            } catch (_) {}
+          if (pl?.browseId != null && Settings.instance.isLoggedIn) {
+            await _removeFromRemotePlaylist(
+              pl!.browseId!,
+              removed,
+              fallbackSetVideoId: song.setVideoId,
+            );
           }
         },
         destructive: true,
@@ -321,11 +317,10 @@ Future<void> showAlbumMenu(BuildContext context, AlbumItem album) async {
           }
         },
       ),
-      _MenuAction(
-        Icons.playlist_add_rounded,
-        'Add to playlist',
-        () async => showAddToPlaylistSheet(context, await songs()),
-      ),
+      _MenuAction(Icons.playlist_add_rounded, 'Add to playlist', () async {
+        final list = await songs();
+        if (context.mounted) await showAddToPlaylistSheet(context, list);
+      }),
       _MenuAction(
         Icons.download_rounded,
         'Download',
@@ -650,25 +645,53 @@ Future<void> showAddToPlaylistSheet(
                           title: Text(p.playlist.name),
                           subtitle: Text('${p.songCount} songs'),
                           onTap: () async {
-                            await db.addToPlaylist(p.playlist.id, items);
-                            if (p.playlist.browseId != null &&
-                                Settings.instance.isLoggedIn &&
-                                Settings.instance.ytmSync) {
-                              for (final m in items) {
-                                try {
-                                  await YouTube.instance.addToPlaylist(
-                                    p.playlist.browseId!,
-                                    m.id,
-                                  );
-                                } catch (_) {}
-                              }
+                            final pl = p.playlist;
+                            final dupes = await db.playlistDuplicates(pl.id, [
+                              for (final m in items) m.id,
+                            ]);
+                            var action = _DuplicateAction.addAnyway;
+                            if (dupes.isNotEmpty) {
+                              if (!sheetContext.mounted) return;
+                              final choice = await _showDuplicatesDialog(
+                                sheetContext,
+                                dupes.length,
+                              );
+                              if (choice == null) return;
+                              action = choice;
                             }
                             if (sheetContext.mounted) {
                               Navigator.of(sheetContext).pop();
                             }
-                            if (context.mounted) {
-                              showSnack(context, 'Added to ${p.playlist.name}');
+                            String message;
+                            switch (action) {
+                              case _DuplicateAction.remove:
+                                // Lets the playing song be taken out of a
+                                // playlist from the player (#655).
+                                final removed = await db
+                                    .removeSongsFromPlaylist(pl.id, dupes);
+                                if (pl.browseId != null &&
+                                    Settings.instance.isLoggedIn) {
+                                  await _removeFromRemotePlaylist(
+                                    pl.browseId!,
+                                    removed,
+                                  );
+                                }
+                                message = 'Removed from ${pl.name}';
+                              case _DuplicateAction.skip:
+                                await _addToPlaylist(pl, [
+                                  for (final m in items)
+                                    if (!dupes.contains(m.id)) m,
+                                ]);
+                                message = 'Added to ${pl.name}';
+                              case _DuplicateAction.addAnyway:
+                                await _addToPlaylist(
+                                  pl,
+                                  items,
+                                  allowDuplicates: dupes.isNotEmpty,
+                                );
+                                message = 'Added to ${pl.name}';
                             }
+                            if (context.mounted) showSnack(context, message);
                           },
                         );
                       },
@@ -679,6 +702,91 @@ Future<void> showAddToPlaylistSheet(
       );
     },
   );
+}
+
+enum _DuplicateAction { remove, skip, addAnyway }
+
+/// The duplicates prompt of `AddToPlaylistDialog`; null when cancelled.
+Future<_DuplicateAction?> _showDuplicatesDialog(
+  BuildContext context,
+  int count,
+) {
+  return showDialog<_DuplicateAction>(
+    context: context,
+    useRootNavigator: true,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Duplicates'),
+      content: Text(
+        count == 1
+            ? 'The song is already in your playlist'
+            : '$count songs are already in your playlist',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(_DuplicateAction.remove),
+          child: Text(
+            'Remove from playlist',
+            style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(_DuplicateAction.skip),
+          child: const Text('Skip duplicates'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(_DuplicateAction.addAnyway),
+          child: const Text('Add anyway'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Adds [items] locally, then to the YouTube Music copy of [playlist].
+Future<void> _addToPlaylist(
+  PlaylistRow playlist,
+  List<MediaMetadata> items, {
+  bool allowDuplicates = false,
+}) async {
+  if (items.isEmpty) return;
+  await AppDatabase.instance.addToPlaylist(
+    playlist.id,
+    items,
+    allowDuplicates: allowDuplicates,
+  );
+  if (playlist.browseId != null &&
+      Settings.instance.isLoggedIn &&
+      Settings.instance.ytmSync) {
+    for (final m in items) {
+      try {
+        await YouTube.instance.addToPlaylist(playlist.browseId!, m.id);
+      } catch (_) {}
+    }
+  }
+}
+
+/// Mirrors a local removal on YouTube Music, which identifies playlist
+/// entries by `setVideoId` (stored on each removed map row).
+Future<void> _removeFromRemotePlaylist(
+  String browseId,
+  List<Map<String, Object?>> removed, {
+  String? fallbackSetVideoId,
+}) async {
+  for (final m in removed) {
+    final setVideoId = m['setVideoId'] as String? ?? fallbackSetVideoId;
+    if (setVideoId == null) continue;
+    try {
+      await YouTube.instance.removeFromPlaylist(
+        browseId,
+        m['songId'] as String,
+        setVideoId,
+      );
+    } catch (_) {}
+  }
 }
 
 Future<String?> showTextInputDialog(

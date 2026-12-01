@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:palette_generator/palette_generator.dart';
 
 import '../../core/utils.dart';
+import '../components/thumbnail.dart';
 
 /// Extracts gradient colours from album art (port of `PlayerColorExtractor`
 /// / `extractGradientColors`). Results are cached per URL.
@@ -24,11 +25,7 @@ class PlayerPalette {
     final cached = _cache[key];
     if (cached != null) return cached;
     try {
-      final palette = await PaletteGenerator.fromImageProvider(
-        CachedNetworkImageProvider(key),
-        maximumColorCount: 16,
-        size: const Size(80, 80),
-      );
+      final palette = await _generate(key);
       final candidates = <Color>[
         if (palette.vibrantColor != null) palette.vibrantColor!.color,
         if (palette.darkVibrantColor != null) palette.darkVibrantColor!.color,
@@ -47,6 +44,27 @@ class PlayerPalette {
       return colors;
     } catch (_) {
       return fallback(scheme);
+    }
+  }
+
+  /// A missing YouTube variant (404) walks the same ladder as [EchoImage]
+  /// instead of dropping straight to the fallback colours.
+  static Future<PaletteGenerator> _generate(String url) async {
+    var current = url;
+    for (var step = 0; ; step++) {
+      try {
+        return await PaletteGenerator.fromImageProvider(
+          CachedNetworkImageProvider(current),
+          maximumColorCount: 16,
+          size: const Size(80, 80),
+        );
+      } catch (e) {
+        final next = step < ytimgMaxFallbackSteps && isImageNotFound(e)
+            ? ytimgFallbackUrl(current)
+            : null;
+        if (next == null) rethrow;
+        current = next;
+      }
     }
   }
 }

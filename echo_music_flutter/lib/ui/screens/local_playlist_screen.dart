@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/utils.dart';
 import '../../data/database.dart';
-import '../../data/download_manager.dart';
 import '../../innertube/youtube.dart';
 import '../../playback/player_controller.dart';
+import '../components/collection_download_button.dart';
 import '../components/common.dart';
 import '../components/items.dart';
 import '../components/menus.dart';
@@ -199,26 +199,15 @@ class _LocalPlaylistScreenState extends State<LocalPlaylistScreen> {
                                     Row(
                                       children: [
                                         if (!_isDownloaded)
-                                          RoundIconButton(
-                                            icon: Icons.download_rounded,
-                                            size: 40,
-                                            onPressed: songs.isEmpty
-                                                ? null
-                                                : () {
-                                                    DownloadManager.instance
-                                                        .downloadAll(
-                                                          songs
-                                                              .map(
-                                                                (s) => s
-                                                                    .toMediaMetadata(),
-                                                              )
-                                                              .toList(),
-                                                        );
-                                                    showSnack(
-                                                      context,
-                                                      'Downloading ${songs.length} songs',
-                                                    );
-                                                  },
+                                          CollectionDownloadButton(
+                                            songIds: [
+                                              for (final s in songs)
+                                                if (!s.song.isLocal) s.id,
+                                            ],
+                                            songs: () async => songs
+                                                .map((s) => s.toMediaMetadata())
+                                                .toList(),
+                                            confirmRemove: true,
                                           ),
                                         const SizedBox(width: 4),
                                         RoundIconButton(

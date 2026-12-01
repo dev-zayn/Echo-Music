@@ -102,6 +102,10 @@ class Settings extends ChangeNotifier {
   bool get lyricsClickSeeks => _prefs.getBool('lyricsClick') ?? true;
   set lyricsClickSeeks(bool v) => _set('lyricsClick', v);
 
+  /// Blur inactive synced-lyrics lines (Android `LyricsStandardBlurKey`).
+  bool get lyricsStandardBlur => _prefs.getBool('lyricsStandardBlur') ?? false;
+  set lyricsStandardBlur(bool v) => _set('lyricsStandardBlur', v);
+
   // --- Content ----------------------------------------------------------
   bool get hideExplicit => _prefs.getBool('hideExplicit') ?? false;
   set hideExplicit(bool v) => _set('hideExplicit', v);
@@ -117,6 +121,15 @@ class Settings extends ChangeNotifier {
 
   String get contentCountry => _prefs.getString('contentCountry') ?? 'system';
   set contentCountry(String v) => _set('contentCountry', v);
+
+  // Home sections (port of `ShowHomeHeroCarouselKey` / `ShowHomeMoodAndGenresKey`).
+  bool get showHomeHeroCarousel =>
+      _prefs.getBool('showHomeHeroCarousel') ?? true;
+  set showHomeHeroCarousel(bool v) => _set('showHomeHeroCarousel', v);
+
+  bool get showHomeMoodAndGenres =>
+      _prefs.getBool('showHomeMoodAndGenres') ?? false;
+  set showHomeMoodAndGenres(bool v) => _set('showHomeMoodAndGenres', v);
 
   // --- Player & audio ---------------------------------------------------
   AudioQualityPrefSetting get audioQuality => _enum(
@@ -146,6 +159,10 @@ class Settings extends ChangeNotifier {
   bool get audioNormalization => _prefs.getBool('audioNormalization') ?? true;
   set audioNormalization(bool v) => _set('audioNormalization', v);
 
+  /// ±10 s buttons in the full player (Android `ShowSeekButtonsKey`).
+  bool get showSeekButtons => _prefs.getBool('showSeekButtons') ?? false;
+  set showSeekButtons(bool v) => _set('showSeekButtons', v);
+
   bool get savedShuffle => _prefs.getBool('shuffleMode') ?? false;
   set savedShuffle(bool v) => _set('shuffleMode', v);
 
@@ -166,6 +183,12 @@ class Settings extends ChangeNotifier {
   set enableYouTubeLyrics(bool v) => _set('enableYouTubeLyrics', v);
   bool get fetchFasterLyrics => _prefs.getBool('fetchFasterLyrics') ?? false;
   set fetchFasterLyrics(bool v) => _set('fetchFasterLyrics', v);
+
+  /// Comma-separated provider names (Android `LyricsProviderOrderKey`);
+  /// empty means the default order.
+  String get lyricsProviderOrder =>
+      _prefs.getString('lyricsProviderOrder') ?? '';
+  set lyricsProviderOrder(String v) => _set('lyricsProviderOrder', v);
 
   // --- Privacy ----------------------------------------------------------
   bool get pauseListenHistory => _prefs.getBool('pauseListenHistory') ?? false;
@@ -192,6 +215,16 @@ class Settings extends ChangeNotifier {
   set ytmSync(bool v) => _set('ytmSync', v);
   bool get useLoginForBrowse => _prefs.getBool('useLoginForBrowse') ?? true;
   set useLoginForBrowse(bool v) => _set('useLoginForBrowse', v);
+
+  /// Port of `LastFullSyncKey`: the last full sync that pushed every local
+  /// like to YouTube Music. Likes newer than this are uploaded, not dropped.
+  DateTime? get lastFullSync {
+    final ms = _prefs.getInt('lastFullSync');
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  set lastFullSync(DateTime? v) =>
+      _set('lastFullSync', v?.millisecondsSinceEpoch);
 
   Future<void> saveAccount({
     required String cookie,

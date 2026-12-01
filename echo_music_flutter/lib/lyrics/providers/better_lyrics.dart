@@ -44,8 +44,8 @@ class BetterLyricsProvider {
     }
   }
 
-  static List<_Line> parseTtml(String ttml) {
-    final out = <_Line>[];
+  static List<TtmlLine> parseTtml(String ttml) {
+    final out = <TtmlLine>[];
     try {
       final doc = XmlDocument.parse(ttml);
       for (final p in doc.findAllElements('p')) {
@@ -53,7 +53,7 @@ class BetterLyricsProvider {
         if (begin == null || begin.isEmpty) continue;
         final start = _parseTime(begin);
         final spans = <_Span>[];
-        final bg = <_Line>[];
+        final bg = <TtmlLine>[];
         final agent = _attr(p, 'agent');
         for (final node in p.children) {
           if (node is! XmlElement || node.name.local.toLowerCase() != 'span') {
@@ -81,7 +81,7 @@ class BetterLyricsProvider {
         var text = words.map((w) => w.text).join(' ');
         if (text.isEmpty) text = _directText(p).trim();
         if (text.isNotEmpty) {
-          out.add(_Line(text, start, words, agent: agent, background: bg));
+          out.add(TtmlLine(text, start, words, agent: agent, background: bg));
         }
       }
     } catch (_) {
@@ -97,7 +97,7 @@ class BetterLyricsProvider {
     return null;
   }
 
-  static _Line? _parseBg(XmlElement span, double parentStart) {
+  static TtmlLine? _parseBg(XmlElement span, double parentStart) {
     final b = span.getAttribute('begin');
     final start = (b != null && b.isNotEmpty) ? _parseTime(b) : parentStart;
     final spans = <_Span>[];
@@ -120,7 +120,7 @@ class BetterLyricsProvider {
     var text = words.map((w) => w.text).join(' ');
     if (text.isEmpty) text = _directText(span).trim();
     if (text.isEmpty) return null;
-    return _Line(text, start, words, isBackground: true);
+    return TtmlLine(text, start, words, isBackground: true);
   }
 
   static String _directText(XmlElement e) {
@@ -138,15 +138,15 @@ class BetterLyricsProvider {
     return sb.toString();
   }
 
-  static List<_Word> _merge(List<_Span> spans) {
+  static List<TtmlWord> _merge(List<_Span> spans) {
     if (spans.isEmpty) return const [];
-    final words = <_Word>[];
+    final words = <TtmlWord>[];
     var text = StringBuffer(spans[0].text);
     var start = spans[0].start;
     var end = spans[0].end;
     for (var i = 1; i < spans.length; i++) {
       if (spans[i - 1].trailingSpace) {
-        words.add(_Word(text.toString().trim(), start, end));
+        words.add(TtmlWord(text.toString().trim(), start, end));
         text = StringBuffer(spans[i].text);
         start = spans[i].start;
         end = spans[i].end;
@@ -155,11 +155,13 @@ class BetterLyricsProvider {
         end = spans[i].end;
       }
     }
-    if (text.isNotEmpty) words.add(_Word(text.toString().trim(), start, end));
+    if (text.isNotEmpty) {
+      words.add(TtmlWord(text.toString().trim(), start, end));
+    }
     return words;
   }
 
-  static String toLrc(List<_Line> lines) {
+  static String toLrc(List<TtmlLine> lines) {
     final sb = StringBuffer();
     String ts(double s) {
       final ms = (s * 1000).round();
@@ -169,7 +171,7 @@ class BetterLyricsProvider {
       return '[${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}.${cs.toString().padLeft(2, '0')}]';
     }
 
-    void writeLine(_Line l, {bool bg = false}) {
+    void writeLine(TtmlLine l, {bool bg = false}) {
       final agent = (!bg && l.agent != null && l.agent!.isNotEmpty)
           ? '{agent:${l.agent}}'
           : '';
@@ -215,21 +217,23 @@ class _Span {
   _Span(this.text, this.start, this.end, this.trailingSpace);
 }
 
-class _Word {
+/// A word of a TTML line (syllable spans merged), times in seconds.
+class TtmlWord {
   final String text;
   final double start;
   final double end;
-  _Word(this.text, this.start, this.end);
+  TtmlWord(this.text, this.start, this.end);
 }
 
-class _Line {
+/// A parsed TTML line with its word timings and background vocals.
+class TtmlLine {
   final String text;
   final double start;
-  final List<_Word> words;
+  final List<TtmlWord> words;
   final String? agent;
   final bool isBackground;
-  final List<_Line> background;
-  _Line(
+  final List<TtmlLine> background;
+  TtmlLine(
     this.text,
     this.start,
     this.words, {

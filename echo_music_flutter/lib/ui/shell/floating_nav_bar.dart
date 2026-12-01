@@ -4,11 +4,17 @@ import 'package:flutter/material.dart';
 
 /// iOS-26-style floating pill navigation bar with a standalone circular
 /// search tab (port of `AppFloatingNavBar` / `FloatingNavigationToolbar`).
+///
+/// [collapseProgress] morphs the bar into a single 64dp circle on the left
+/// that shows only the active tab (0 = full bar, 1 = collapsed); tapping the
+/// circle calls [onExpand] (pass it only while the bar is collapsed).
 class FloatingNavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
   final VoidCallback onSearch;
   final bool searchSelected;
+  final double collapseProgress;
+  final VoidCallback? onExpand;
 
   const FloatingNavBar({
     super.key,
@@ -16,7 +22,12 @@ class FloatingNavBar extends StatelessWidget {
     required this.onTap,
     required this.onSearch,
     this.searchSelected = false,
+    this.collapseProgress = 0,
+    this.onExpand,
   });
+
+  static const double height = 64;
+  static const double _searchGap = 10;
 
   static const items = [
     (Icons.home_outlined, Icons.home_rounded, 'Home'),
@@ -24,59 +35,146 @@ class FloatingNavBar extends StatelessWidget {
     (Icons.library_music_outlined, Icons.library_music_rounded, 'Library'),
   ];
 
+  IconData get _activeIcon => searchSelected
+      ? Icons.search_rounded
+      : items[currentIndex.clamp(0, items.length - 1)].$2;
+
+  String get _activeLabel => searchSelected
+      ? 'Search'
+      : items[currentIndex.clamp(0, items.length - 1)].$3;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final glassColor = scheme.surfaceContainerHigh.withValues(alpha: 0.72);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          Expanded(
-            child: _Glass(
-              color: glassColor,
-              radius: 32,
-              child: SizedBox(
-                height: 64,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < items.length; i++)
-                      Expanded(
-                        child: _NavItem(
-                          icon: items[i].$1,
-                          activeIcon: items[i].$2,
-                          label: items[i].$3,
-                          selected: !searchSelected && currentIndex == i,
-                          onTap: () => onTap(i),
+    final p = collapseProgress.clamp(0.0, 1.0);
+    final morphing = p > 0;
+
+    // One tree for every state, so nothing is rebuilt (and the selected
+    // tab's highlight does not replay) when the bar starts or ends a morph:
+    // the pill shrinks to a circle on the left while its tabs fade out and
+    // the active tab's icon fades in; the search circle follows the pill's
+    // edge and fades away.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pillFull = (constraints.maxWidth - _searchGap - height).clamp(
+          height,
+          double.infinity,
+        );
+        final pillWidth = pillFull + (height - pillFull) * p;
+        final expandedAlpha = (1 - p * 2.2).clamp(0.0, 1.0);
+        final collapsedAlpha = ((p - 0.35) / 0.65).clamp(0.0, 1.0);
+        return SizedBox(
+          height: height,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: pillWidth,
+                child: _Glass(
+                  color: glassColor,
+                  radius: 32,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (expandedAlpha > 0)
+                        IgnorePointer(
+                          key: const ValueKey('tabs'),
+                          ignoring: morphing,
+                          child: Opacity(
+                            opacity: expandedAlpha,
+                            child: OverflowBox(
+                              alignment: Alignment.centerLeft,
+                              minWidth: pillFull,
+                              maxWidth: pillFull,
+                              child: _itemsRow(),
+                            ),
+                          ),
                         ),
-                      ),
-                  ],
+                      if (collapsedAlpha > 0.01)
+                        Opacity(
+                          key: const ValueKey('active'),
+                          opacity: collapsedAlpha,
+                          child: Transform.scale(
+                            scale: 0.78 + 0.22 * collapsedAlpha,
+                            child: Semantics(
+                              button: true,
+                              label: '$_activeLabel, show navigation',
+                              excludeSemantics: true,
+                              child: InkWell(
+                                // Only the collapsed circle takes the tap,
+                                // so the hidden tabs never get it.
+                                onTap: onExpand,
+                                customBorder: const CircleBorder(),
+                                child: Center(
+                                  child: Icon(
+                                    _activeIcon,
+                                    size: 24,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          _Glass(
-            color: searchSelected ? scheme.primary : glassColor,
-            radius: 32,
-            child: SizedBox(
-              width: 64,
-              height: 64,
-              child: InkWell(
-                onTap: onSearch,
-                borderRadius: BorderRadius.circular(32),
-                child: Icon(
-                  Icons.search_rounded,
-                  size: 28,
-                  color: searchSelected ? scheme.onPrimary : scheme.onSurface,
+              if (expandedAlpha > 0)
+                Positioned(
+                  left: pillWidth + _searchGap * (1 - p),
+                  top: 0,
+                  child: IgnorePointer(
+                    ignoring: morphing,
+                    child: Opacity(
+                      opacity: expandedAlpha,
+                      child: _searchButton(scheme, glassColor),
+                    ),
+                  ),
                 ),
-              ),
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
+
+  Widget _itemsRow() => Row(
+    children: [
+      for (var i = 0; i < items.length; i++)
+        Expanded(
+          child: _NavItem(
+            icon: items[i].$1,
+            activeIcon: items[i].$2,
+            label: items[i].$3,
+            selected: !searchSelected && currentIndex == i,
+            onTap: () => onTap(i),
+          ),
+        ),
+    ],
+  );
+
+  Widget _searchButton(ColorScheme scheme, Color glassColor) => _Glass(
+    color: searchSelected ? scheme.primary : glassColor,
+    radius: 32,
+    child: SizedBox(
+      width: height,
+      height: height,
+      child: InkWell(
+        onTap: onSearch,
+        borderRadius: BorderRadius.circular(32),
+        child: Icon(
+          Icons.search_rounded,
+          size: 28,
+          color: searchSelected ? scheme.onPrimary : scheme.onSurface,
+        ),
+      ),
+    ),
+  );
 }
 
 class _NavItem extends StatelessWidget {
@@ -118,10 +216,16 @@ class _NavItem extends StatelessWidget {
             Icon(selected ? activeIcon : icon, color: color, size: 24),
             if (selected) ...[
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelLarge
-                    ?.copyWith(color: color, fontWeight: FontWeight.w700),
+              // Fades out rather than overflowing on a narrow phone.
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.fade,
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(color: color, fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ],

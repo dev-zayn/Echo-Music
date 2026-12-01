@@ -484,6 +484,7 @@ class SectionCarousel extends StatelessWidget {
   final VoidCallback? onMore;
   final VoidCallback? onPlayAll;
   final double itemWidth;
+  final Widget? thumbnail;
 
   const SectionCarousel({
     super.key,
@@ -493,6 +494,7 @@ class SectionCarousel extends StatelessWidget {
     this.onMore,
     this.onPlayAll,
     this.itemWidth = 150,
+    this.thumbnail,
   });
 
   @override
@@ -506,6 +508,7 @@ class SectionCarousel extends StatelessWidget {
           label: label,
           onTap: onMore,
           onPlayAll: onPlayAll,
+          thumbnail: thumbnail,
         ),
         SizedBox(
           height: itemWidth + 52,
