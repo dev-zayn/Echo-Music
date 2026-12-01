@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../data/settings.dart';
 import '../../innertube/models/yt_item.dart';
 import '../../innertube/pages/pages.dart';
@@ -47,7 +48,7 @@ class _ArtistItemsScreenState extends State<ArtistItemsScreen> {
       final p = await YouTube.instance.artistItems(widget.endpoint);
       if (mounted) setState(() => _page = p);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = describeError(e));
     }
   }
 

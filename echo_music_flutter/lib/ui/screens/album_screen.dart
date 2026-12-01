@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../core/utils.dart';
 import '../../data/database.dart';
 import '../../data/settings.dart';
@@ -44,7 +45,7 @@ class _AlbumScreenState extends State<AlbumScreen> {
       setState(() => _page = page);
       AppDatabase.instance.upsertAlbum(page.album, page.songs);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = describeError(e));
     }
   }
 

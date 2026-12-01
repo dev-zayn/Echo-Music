@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../data/settings.dart';
 import '../../innertube/models/yt_item.dart';
 import '../../innertube/pages/pages.dart';
@@ -39,7 +40,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       );
       if (mounted) setState(() => _result = r);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = describeError(e));
     }
   }
 

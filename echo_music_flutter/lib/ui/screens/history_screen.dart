@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../core/utils.dart';
 import '../../data/database.dart';
 import '../../data/settings.dart';
@@ -30,7 +31,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final p = await YouTube.instance.musicHistory();
       if (mounted) setState(() => _remotePage = p);
     } catch (e) {
-      if (mounted) setState(() => _remoteError = '$e');
+      if (mounted) setState(() => _remoteError = describeError(e));
     }
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../data/database.dart';
 import '../../data/settings.dart';
 import '../../innertube/models/yt_item.dart';
@@ -41,7 +42,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
       setState(() => _page = page);
       AppDatabase.instance.upsertArtist(page.artist);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = describeError(e));
     }
   }
 

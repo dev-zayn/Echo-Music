@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../core/utils.dart';
 import '../../data/database.dart';
 import '../../data/settings.dart';
@@ -59,7 +60,7 @@ class _OnlinePlaylistScreenState extends State<OnlinePlaylistScreen> {
       final p = await YouTube.instance.playlist(widget.playlistId);
       if (mounted) setState(() => _page = p);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = describeError(e));
     }
   }
 

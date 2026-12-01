@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../core/utils.dart';
 import '../../data/settings.dart';
 import '../../data/sync.dart';
@@ -53,7 +54,7 @@ class _AccountScreenState extends State<AccountScreen> {
         _artists = results[2];
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = describeError(e));
     }
   }
 
@@ -282,7 +283,7 @@ class _LibraryListScreenState extends State<_LibraryListScreen> {
           if (mounted) setState(() => _page = p);
         })
         .catchError((e) {
-          if (mounted) setState(() => _error = '$e');
+          if (mounted) setState(() => _error = describeError(e));
         });
   }
 

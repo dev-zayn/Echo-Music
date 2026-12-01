@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../data/settings.dart';
 import '../../innertube/models/yt_item.dart';
 import '../../innertube/pages/pages.dart';
@@ -56,7 +57,7 @@ class _ExploreScreenState extends State<ExploreScreen>
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = describeError(e);
         _loading = false;
       });
     }

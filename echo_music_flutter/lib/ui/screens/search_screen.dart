@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/errors.dart';
 import '../../data/database.dart';
 import '../../data/settings.dart';
 import '../../innertube/models/yt_item.dart';
@@ -280,7 +281,7 @@ class _SearchScreenState extends State<SearchScreen>
     } catch (e) {
       if (!mounted || _submitted != q) return;
       setState(() {
-        _error = '$e';
+        _error = describeError(e);
         _loading = false;
       });
     }
