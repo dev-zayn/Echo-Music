@@ -167,6 +167,8 @@ class FloatingNavBar extends StatelessWidget {
       child: InkWell(
         onTap: onSearch,
         borderRadius: BorderRadius.circular(32),
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
         child: Icon(
           Icons.search_rounded,
           size: 28,
@@ -197,17 +199,22 @@ class _NavItem extends StatelessWidget {
     final color = selected
         ? scheme.onSurface
         : scheme.onSurfaceVariant.withValues(alpha: 0.8);
+    final pill = scheme.surfaceContainerHighest;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(32),
+      // The sliding pill is the tap feedback; the theme's grey splash and
+      // highlight would flash over the glass on every tab switch.
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 250),
         curve: Curves.easeOutCubic,
         margin: const EdgeInsets.all(6),
         decoration: BoxDecoration(
-          color: selected
-              ? scheme.surfaceContainerHighest.withValues(alpha: 0.9)
-              : Colors.transparent,
+          // Fade the pill's own colour to zero alpha: lerping from
+          // Colors.transparent (transparent black) passes through grey.
+          color: pill.withValues(alpha: selected ? 0.9 : 0),
           borderRadius: BorderRadius.circular(26),
         ),
         child: Row(
